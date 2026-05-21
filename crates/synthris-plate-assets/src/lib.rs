@@ -75,6 +75,22 @@ pub const PETRIDISH_BOTTOM_1: PlateBaselineAsset = PlateBaselineAsset {
     },
 };
 
+pub const SIXWELL_TOP_1: PlateBaselineAsset = PlateBaselineAsset {
+    id: "6well-top-1",
+    plate_type: PlateType::PetriDish,
+    view: PlateView::Top,
+    source_size: ImageSize {
+        width: 3496,
+        height: 3496,
+    },
+    image_jpeg: include_bytes!("../assets/top/6well-1.jpeg"),
+    growth_area: Roi::Circle {
+        x: 1730,
+        y: 1694,
+        radius: 1025,
+    },
+};
+
 pub const OMNITRAY_TOP_1: PlateBaselineAsset = PlateBaselineAsset {
     id: "omnitray-top-1",
     plate_type: PlateType::OmniTray,
@@ -112,6 +128,7 @@ pub const OMNITRAY_BOTTOM_1: PlateBaselineAsset = PlateBaselineAsset {
 pub const BUILTIN_PLATE_BASELINES: &[PlateBaselineAsset] = &[
     PETRIDISH_TOP_1,
     PETRIDISH_BOTTOM_1,
+    SIXWELL_TOP_1,
     OMNITRAY_TOP_1,
     OMNITRAY_BOTTOM_1,
 ];
