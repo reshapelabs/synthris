@@ -1,0 +1,702 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>ROI Editor</title>
+        <style>
+            :root {
+                --bg: #0f172a;
+                --panel: #111827;
+                --text: #e5e7eb;
+                --muted: #9ca3af;
+                --accent: #22d3ee;
+                --danger: #ef4444;
+            }
+            * {
+                box-sizing: border-box;
+            }
+            body {
+                margin: 0;
+                font-family:
+                    ui-sans-serif,
+                    system-ui,
+                    -apple-system,
+                    Segoe UI,
+                    Roboto,
+                    Helvetica,
+                    Arial;
+                background: linear-gradient(140deg, #0b1220, #111827);
+                color: var(--text);
+                min-height: 100vh;
+                height: 100vh;
+                display: grid;
+                grid-template-columns: 360px 1fr;
+                overflow: hidden;
+            }
+            .panel {
+                border-right: 1px solid #1f2937;
+                padding: 14px;
+                background: rgba(17, 24, 39, 0.9);
+                overflow: auto;
+            }
+            .main {
+                padding: 14px;
+                overflow: hidden;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                min-height: 0;
+                position: relative;
+            }
+            h1 {
+                font-size: 16px;
+                margin: 0 0 10px;
+                letter-spacing: 0.3px;
+            }
+            .row {
+                display: flex;
+                gap: 8px;
+                margin-bottom: 10px;
+                flex-wrap: wrap;
+            }
+            label {
+                font-size: 12px;
+                color: var(--muted);
+                display: block;
+                margin-bottom: 6px;
+            }
+            input[type="file"],
+            select,
+            button,
+            textarea {
+                width: 100%;
+                border-radius: 8px;
+                border: 1px solid #374151;
+                background: #0b1220;
+                color: var(--text);
+                padding: 8px 10px;
+                font-size: 13px;
+            }
+            button {
+                cursor: pointer;
+                background: #111827;
+            }
+            button.primary {
+                border-color: #0891b2;
+                background: #083344;
+            }
+            button.warn {
+                border-color: #b91c1c;
+                background: #450a0a;
+            }
+            .small {
+                font-size: 12px;
+                color: var(--muted);
+                margin: 0;
+                line-height: 1.4;
+            }
+            textarea {
+                min-height: 120px;
+                resize: vertical;
+                font-family:
+                    ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            }
+            .canvas-wrap {
+                width: 100%;
+                height: 100%;
+                border: 1px solid #374151;
+                border-radius: 10px;
+                overflow: hidden;
+                background: #000;
+                position: relative;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+            }
+            canvas {
+                display: block;
+                cursor: crosshair;
+            }
+            .status {
+                font-size: 12px;
+                color: var(--muted);
+                position: absolute;
+                left: 14px;
+                bottom: 10px;
+                margin: 0;
+                background: rgba(3, 7, 18, 0.7);
+                padding: 4px 8px;
+                border-radius: 6px;
+                pointer-events: none;
+            }
+            .field {
+                flex: 1;
+                min-width: 0;
+            }
+            .field label {
+                margin-bottom: 4px;
+            }
+            .chip {
+                display: inline-block;
+                border: 1px solid #374151;
+                border-radius: 999px;
+                padding: 4px 8px;
+                font-size: 12px;
+                color: var(--muted);
+                margin-right: 6px;
+            }
+            @media (max-width: 980px) {
+                body {
+                    grid-template-columns: 1fr;
+                }
+                .panel {
+                    border-right: 0;
+                    border-bottom: 1px solid #1f2937;
+                }
+            }
+        </style>
+    </head>
+    <body>
+        <aside class="panel">
+            <h1>Plate ROI Editor</h1>
+
+            <div class="row">
+                <div style="width: 100%">
+                    <label for="file">Image</label>
+                    <input id="file" type="file" accept="image/*" />
+                </div>
+            </div>
+
+            <div class="row">
+                <div style="flex: 1">
+                    <label for="shape">Shape</label>
+                    <select id="shape">
+                        <option value="rect">Rect</option>
+                        <option value="circle">Circle</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="row">
+                <button id="reset">Reset ROI</button>
+            </div>
+
+            <div class="row">
+                <button id="copyRust" class="primary">Copy Rust</button>
+                <button id="clear" class="warn">Clear</button>
+            </div>
+
+            <div id="circleControls">
+                <label>Circle fine controls</label>
+                <div class="row">
+                    <div class="field">
+                        <label for="circleXInput">x</label>
+                        <input id="circleXInput" type="number" />
+                    </div>
+                    <div class="field">
+                        <label for="circleYInput">y</label>
+                        <input id="circleYInput" type="number" />
+                    </div>
+                    <div class="field">
+                        <label for="circleRInput">radius</label>
+                        <input id="circleRInput" type="number" min="1" />
+                    </div>
+                </div>
+            </div>
+
+            <div id="rectControls">
+                <label>Rect fine controls</label>
+                <div class="row">
+                    <div class="field">
+                        <label for="rectXInput">x</label>
+                        <input id="rectXInput" type="number" />
+                    </div>
+                    <div class="field">
+                        <label for="rectYInput">y</label>
+                        <input id="rectYInput" type="number" />
+                    </div>
+                </div>
+                <div class="row">
+                    <div class="field">
+                        <label for="rectWInput">width</label>
+                        <input id="rectWInput" type="number" min="1" />
+                    </div>
+                    <div class="field">
+                        <label for="rectHInput">height</label>
+                        <input id="rectHInput" type="number" min="1" />
+                    </div>
+                </div>
+            </div>
+
+            <p id="dims" class="small">Image: -</p>
+            <p class="small">Rect/Circle: click-drag to draw, drag inside to move.</p>
+
+            <div class="row">
+                <div class="chip" id="shapeChip">shape: rect</div>
+                <div class="chip" id="roiChip">roi: -</div>
+            </div>
+
+            <label for="rust">Rust snippet</label>
+            <textarea id="rust" readonly></textarea>
+        </aside>
+
+        <main class="main">
+            <div class="canvas-wrap">
+                <canvas id="canvas" width="1200" height="800"></canvas>
+            </div>
+            <div class="status" id="status">Load an image to start.</div>
+        </main>
+
+        <script>
+            const fileInput = document.getElementById("file");
+            const canvas = document.getElementById("canvas");
+            const ctx = canvas.getContext("2d");
+            const shapeSelect = document.getElementById("shape");
+            const resetBtn = document.getElementById("reset");
+            const copyRustBtn = document.getElementById("copyRust");
+            const clearBtn = document.getElementById("clear");
+            const rustOut = document.getElementById("rust");
+            const dimsEl = document.getElementById("dims");
+            const statusEl = document.getElementById("status");
+            const canvasWrap = document.querySelector(".canvas-wrap");
+            const shapeChip = document.getElementById("shapeChip");
+            const roiChip = document.getElementById("roiChip");
+            const circleControls = document.getElementById("circleControls");
+            const rectControls = document.getElementById("rectControls");
+            const circleXInput = document.getElementById("circleXInput");
+            const circleYInput = document.getElementById("circleYInput");
+            const circleRInput = document.getElementById("circleRInput");
+            const rectXInput = document.getElementById("rectXInput");
+            const rectYInput = document.getElementById("rectYInput");
+            const rectWInput = document.getElementById("rectWInput");
+            const rectHInput = document.getElementById("rectHInput");
+
+            const img = new Image();
+            let hasImage = false;
+
+            let roi = null;
+            let drawing = false;
+            let startX = 0;
+            let startY = 0;
+            let moveMode = null;
+            let moveOffsetX = 0;
+            let moveOffsetY = 0;
+
+            function clamp(v, min, max) {
+                return Math.max(min, Math.min(max, v));
+            }
+
+            function canvasPos(evt) {
+                const rect = canvas.getBoundingClientRect();
+                const scaleX = canvas.width / rect.width;
+                const scaleY = canvas.height / rect.height;
+                return {
+                    x: clamp(
+                        Math.round((evt.clientX - rect.left) * scaleX),
+                        0,
+                        canvas.width - 1,
+                    ),
+                    y: clamp(
+                        Math.round((evt.clientY - rect.top) * scaleY),
+                        0,
+                        canvas.height - 1,
+                    ),
+                };
+            }
+
+            function setStatus(msg) {
+                statusEl.textContent = msg;
+            }
+
+            function resizeCanvasDisplay() {
+                const availW = Math.max(1, canvasWrap.clientWidth - 4);
+                const availH = Math.max(1, canvasWrap.clientHeight - 4);
+                const scale = Math.min(
+                    availW / canvas.width,
+                    availH / canvas.height,
+                    1,
+                );
+                canvas.style.width = `${Math.floor(canvas.width * scale)}px`;
+                canvas.style.height = `${Math.floor(canvas.height * scale)}px`;
+            }
+
+            function pointInRect(x, y, rect) {
+                return (
+                    x >= rect.x &&
+                    y >= rect.y &&
+                    x <= rect.x + rect.width &&
+                    y <= rect.y + rect.height
+                );
+            }
+
+            function pointInCircle(x, y, circle) {
+                const dx = x - circle.x;
+                const dy = y - circle.y;
+                return dx * dx + dy * dy <= circle.radius * circle.radius;
+            }
+
+            function fmtRoiLabel() {
+                if (!roi) return "-";
+                if (roi.kind === "rect") {
+                    return `rect x=${roi.x} y=${roi.y} w=${roi.width} h=${roi.height}`;
+                }
+                if (roi.kind === "circle") {
+                    return `circle x=${roi.x} y=${roi.y} r=${roi.radius}`;
+                }
+                return "-";
+            }
+
+            function updateRustOutput() {
+                shapeChip.textContent = `shape: ${shapeSelect.value}`;
+                roiChip.textContent = `roi: ${fmtRoiLabel()}`;
+                const circleActive = shapeSelect.value === "circle";
+                const rectActive = shapeSelect.value === "rect";
+                circleControls.style.opacity = circleActive ? "1" : "0.45";
+                rectControls.style.opacity = rectActive ? "1" : "0.45";
+                circleControls.querySelectorAll("input").forEach((el) => {
+                    el.disabled =
+                        !circleActive || !roi || roi.kind !== "circle";
+                });
+                rectControls.querySelectorAll("input").forEach((el) => {
+                    el.disabled = !rectActive || !roi || roi.kind !== "rect";
+                });
+
+                if (!roi) {
+                    rustOut.value = "";
+                    circleXInput.value = "";
+                    circleYInput.value = "";
+                    circleRInput.value = "";
+                    rectXInput.value = "";
+                    rectYInput.value = "";
+                    rectWInput.value = "";
+                    rectHInput.value = "";
+                    return;
+                }
+
+                if (roi.kind === "rect") {
+                    rectXInput.value = String(roi.x);
+                    rectYInput.value = String(roi.y);
+                    rectWInput.value = String(roi.width);
+                    rectHInput.value = String(roi.height);
+                    rustOut.value = `growth_area: Roi::Rect {\n    x: ${roi.x},\n    y: ${roi.y},\n    width: ${roi.width},\n    height: ${roi.height},\n},`;
+                    return;
+                }
+
+                if (roi.kind === "circle") {
+                    circleXInput.value = String(roi.x);
+                    circleYInput.value = String(roi.y);
+                    circleRInput.value = String(roi.radius);
+                    rustOut.value = `growth_area: Roi::Circle {\n    x: ${roi.x},\n    y: ${roi.y},\n    radius: ${roi.radius},\n},`;
+                    return;
+                }
+
+                rustOut.value = "";
+            }
+
+            function drawHandle(x, y) {
+                ctx.beginPath();
+                ctx.arc(x, y, 4, 0, Math.PI * 2);
+                ctx.fillStyle = "#22d3ee";
+                ctx.fill();
+                ctx.strokeStyle = "#0b1220";
+                ctx.lineWidth = 1;
+                ctx.stroke();
+            }
+
+            function render() {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+                if (hasImage) {
+                    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                } else {
+                    ctx.fillStyle = "#030712";
+                    ctx.fillRect(0, 0, canvas.width, canvas.height);
+                }
+
+                if (roi) {
+                    ctx.strokeStyle = "#22d3ee";
+                    ctx.fillStyle = "rgba(34, 211, 238, 0.18)";
+                    ctx.lineWidth = 2;
+
+                    if (roi.kind === "rect") {
+                        ctx.fillRect(roi.x, roi.y, roi.width, roi.height);
+                        ctx.strokeRect(roi.x, roi.y, roi.width, roi.height);
+                    } else if (roi.kind === "circle") {
+                        ctx.beginPath();
+                        ctx.arc(roi.x, roi.y, roi.radius, 0, Math.PI * 2);
+                        ctx.fill();
+                        ctx.stroke();
+                    }
+                }
+            }
+
+            function setImageFromFile(file) {
+                const url = URL.createObjectURL(file);
+                img.onload = () => {
+                    canvas.width = img.naturalWidth;
+                    canvas.height = img.naturalHeight;
+                    resizeCanvasDisplay();
+                    hasImage = true;
+                    roi = null;
+                    dimsEl.textContent = `Image: ${img.naturalWidth} x ${img.naturalHeight}`;
+                    setStatus("Image loaded. Draw ROI.");
+                    updateRustOutput();
+                    render();
+                    URL.revokeObjectURL(url);
+                };
+                img.src = url;
+            }
+
+            fileInput.addEventListener("change", (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                setImageFromFile(file);
+            });
+
+            shapeSelect.addEventListener("change", () => {
+                roi = null;
+                updateRustOutput();
+                render();
+                setStatus(`Mode changed to ${shapeSelect.value}.`);
+            });
+
+            resetBtn.addEventListener("click", () => {
+                if (!hasImage) return;
+                roi = null;
+                updateRustOutput();
+                render();
+                setStatus("ROI reset.");
+            });
+
+            clearBtn.addEventListener("click", () => {
+                fileInput.value = "";
+                hasImage = false;
+                roi = null;
+                dimsEl.textContent = "Image: -";
+                updateRustOutput();
+                render();
+                setStatus("Cleared.");
+            });
+
+            copyRustBtn.addEventListener("click", async () => {
+                if (!rustOut.value) return;
+                try {
+                    await navigator.clipboard.writeText(rustOut.value);
+                    setStatus("Rust snippet copied to clipboard.");
+                } catch {
+                    rustOut.select();
+                    document.execCommand("copy");
+                    setStatus("Rust snippet copied (fallback).");
+                }
+            });
+
+            circleXInput.addEventListener("input", () => {
+                if (!roi || roi.kind !== "circle") return;
+                roi = {
+                    ...roi,
+                    x: clamp(
+                        Number(circleXInput.value || 0),
+                        0,
+                        canvas.width - 1,
+                    ),
+                };
+                updateRustOutput();
+                render();
+            });
+            circleYInput.addEventListener("input", () => {
+                if (!roi || roi.kind !== "circle") return;
+                roi = {
+                    ...roi,
+                    y: clamp(
+                        Number(circleYInput.value || 0),
+                        0,
+                        canvas.height - 1,
+                    ),
+                };
+                updateRustOutput();
+                render();
+            });
+            circleRInput.addEventListener("input", () => {
+                if (!roi || roi.kind !== "circle") return;
+                roi = {
+                    ...roi,
+                    radius: Math.max(1, Number(circleRInput.value || 1)),
+                };
+                updateRustOutput();
+                render();
+            });
+
+            rectXInput.addEventListener("input", () => {
+                if (!roi || roi.kind !== "rect") return;
+                roi = {
+                    ...roi,
+                    x: clamp(
+                        Number(rectXInput.value || 0),
+                        0,
+                        canvas.width - roi.width,
+                    ),
+                };
+                updateRustOutput();
+                render();
+            });
+            rectYInput.addEventListener("input", () => {
+                if (!roi || roi.kind !== "rect") return;
+                roi = {
+                    ...roi,
+                    y: clamp(
+                        Number(rectYInput.value || 0),
+                        0,
+                        canvas.height - roi.height,
+                    ),
+                };
+                updateRustOutput();
+                render();
+            });
+            rectWInput.addEventListener("input", () => {
+                if (!roi || roi.kind !== "rect") return;
+                const width = Math.max(1, Number(rectWInput.value || 1));
+                roi = {
+                    ...roi,
+                    width,
+                    x: clamp(roi.x, 0, canvas.width - width),
+                };
+                updateRustOutput();
+                render();
+            });
+            rectHInput.addEventListener("input", () => {
+                if (!roi || roi.kind !== "rect") return;
+                const height = Math.max(1, Number(rectHInput.value || 1));
+                roi = {
+                    ...roi,
+                    height,
+                    y: clamp(roi.y, 0, canvas.height - height),
+                };
+                updateRustOutput();
+                render();
+            });
+
+            canvas.addEventListener("mousedown", (e) => {
+                if (!hasImage) return;
+                const mode = shapeSelect.value;
+                const p = canvasPos(e);
+
+                drawing = true;
+                startX = p.x;
+                startY = p.y;
+
+                if (
+                    mode === "rect" &&
+                    roi &&
+                    roi.kind === "rect" &&
+                    pointInRect(p.x, p.y, roi)
+                ) {
+                    moveMode = "rect";
+                    moveOffsetX = p.x - roi.x;
+                    moveOffsetY = p.y - roi.y;
+                    drawing = false;
+                    setStatus("Moving rect ROI...");
+                } else if (
+                    mode === "circle" &&
+                    roi &&
+                    roi.kind === "circle" &&
+                    pointInCircle(p.x, p.y, roi)
+                ) {
+                    moveMode = "circle";
+                    moveOffsetX = p.x - roi.x;
+                    moveOffsetY = p.y - roi.y;
+                    drawing = false;
+                    setStatus("Moving circle ROI...");
+                } else if (mode === "rect") {
+                    roi = { kind: "rect", x: p.x, y: p.y, width: 1, height: 1 };
+                    setStatus("Drawing rect ROI...");
+                } else {
+                    roi = { kind: "circle", x: p.x, y: p.y, radius: 1 };
+                    setStatus("Drawing circle ROI...");
+                }
+
+                updateRustOutput();
+                render();
+            });
+
+            canvas.addEventListener("mousemove", (e) => {
+                if (!hasImage) return;
+                const mode = shapeSelect.value;
+                const p = canvasPos(e);
+
+                if (moveMode === "rect" && roi && roi.kind === "rect") {
+                    const nextX = clamp(
+                        p.x - moveOffsetX,
+                        0,
+                        canvas.width - roi.width,
+                    );
+                    const nextY = clamp(
+                        p.y - moveOffsetY,
+                        0,
+                        canvas.height - roi.height,
+                    );
+                    roi = { ...roi, x: nextX, y: nextY };
+                    updateRustOutput();
+                    render();
+                    return;
+                }
+
+                if (moveMode === "circle" && roi && roi.kind === "circle") {
+                    const nextX = clamp(p.x - moveOffsetX, 0, canvas.width - 1);
+                    const nextY = clamp(
+                        p.y - moveOffsetY,
+                        0,
+                        canvas.height - 1,
+                    );
+                    roi = { ...roi, x: nextX, y: nextY };
+                    updateRustOutput();
+                    render();
+                    return;
+                }
+
+                if (!drawing || !roi) return;
+
+                if (roi.kind === "rect") {
+                    const x = Math.min(startX, p.x);
+                    const y = Math.min(startY, p.y);
+                    const width = Math.max(1, Math.abs(p.x - startX));
+                    const height = Math.max(1, Math.abs(p.y - startY));
+                    roi = { kind: "rect", x, y, width, height };
+                } else if (roi.kind === "circle") {
+                    const dx = p.x - startX;
+                    const dy = p.y - startY;
+                    const radius = Math.max(
+                        1,
+                        Math.round(Math.sqrt(dx * dx + dy * dy)),
+                    );
+                    roi = { kind: "circle", x: startX, y: startY, radius };
+                }
+
+                updateRustOutput();
+                render();
+            });
+
+            window.addEventListener("mouseup", () => {
+                if (moveMode) {
+                    moveMode = null;
+                    updateRustOutput();
+                    render();
+                    setStatus("ROI moved.");
+                    return;
+                }
+
+                if (!drawing) return;
+                drawing = false;
+                updateRustOutput();
+                render();
+                setStatus("ROI updated.");
+            });
+
+            window.addEventListener("resize", resizeCanvasDisplay);
+
+            resizeCanvasDisplay();
+            render();
+            updateRustOutput();
+        </script>
+    </body>
+</html>
