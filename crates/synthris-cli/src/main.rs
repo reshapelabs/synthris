@@ -685,7 +685,7 @@ fn resolve_render_inputs(
             let id = plate_baseline_id.context("--plate-profile is required for plate mode")?;
             let asset = builtin_plate_baseline_by_id(id)
                 .ok_or_else(|| anyhow::anyhow!("unknown plate baseline: {id}"))?;
-            let plate: PlateBaseline = asset.decode()?;
+            let plate: PlateBaseline = asset.decode(illumination.mode)?;
             SimulationBackground::PlateBaseline(plate)
         }
     };
@@ -700,10 +700,9 @@ async fn run_plate(command: PlateCommand) -> Result<()> {
             items.sort_by(|a, b| a.id.cmp(b.id));
             for item in items {
                 println!(
-                    "{}\t{:?}\t{:?}\t{}x{}",
+                    "{}\t{:?}\t{}x{}",
                     item.id,
                     item.plate_type,
-                    item.view,
                     item.source_size.width,
                     item.source_size.height
                 );

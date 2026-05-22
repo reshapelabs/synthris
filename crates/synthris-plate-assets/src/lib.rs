@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, bail};
-use synthris_core::{ImageSize, PlateBaseline, Roi};
+use synthris_core::{IlluminationMode, ImageSize, PlateBaseline, Roi};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlateType {
@@ -7,26 +7,24 @@ pub enum PlateType {
     OmniTray,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlateView {
-    Top,
-    Bottom,
-}
-
 #[derive(Debug, Clone)]
 pub struct PlateBaselineAsset {
     pub id: &'static str,
     pub plate_type: PlateType,
-    pub view: PlateView,
     pub source_size: ImageSize,
-    pub image_jpeg: &'static [u8],
+    pub frontlit_image_jpeg: &'static [u8],
+    pub backlit_image_jpeg: &'static [u8],
     pub growth_area: Roi,
 }
 
 impl PlateBaselineAsset {
-    pub fn decode(self) -> Result<PlateBaseline> {
+    pub fn decode(self, illumination_mode: IlluminationMode) -> Result<PlateBaseline> {
         self.source_size.validate()?;
-        let image = image::load_from_memory(self.image_jpeg)
+        let image_bytes = match illumination_mode {
+            IlluminationMode::Frontlit => self.frontlit_image_jpeg,
+            IlluminationMode::Backlit => self.backlit_image_jpeg,
+        };
+        let image = image::load_from_memory(image_bytes)
             .with_context(|| format!("failed decoding plate baseline asset '{}'", self.id))?
             .to_rgb8();
         if image.width() != self.source_size.width || image.height() != self.source_size.height {
@@ -43,15 +41,15 @@ impl PlateBaselineAsset {
     }
 }
 
-pub const PETRIDISH_TOP_1: PlateBaselineAsset = PlateBaselineAsset {
-    id: "petridish-top-1",
+pub const PETRIDISH_1: PlateBaselineAsset = PlateBaselineAsset {
+    id: "petridish-1",
     plate_type: PlateType::PetriDish,
-    view: PlateView::Top,
     source_size: ImageSize {
         width: 3434,
         height: 3434,
     },
-    image_jpeg: include_bytes!("../assets/top/petridish-1.jpeg"),
+    frontlit_image_jpeg: include_bytes!("../assets/top/petridish-1.jpeg"),
+    backlit_image_jpeg: include_bytes!("../assets/bottom/petridish-1.jpeg"),
     growth_area: Roi::Circle {
         x: 1750,
         y: 1750,
@@ -59,31 +57,15 @@ pub const PETRIDISH_TOP_1: PlateBaselineAsset = PlateBaselineAsset {
     },
 };
 
-pub const PETRIDISH_BOTTOM_1: PlateBaselineAsset = PlateBaselineAsset {
-    id: "petridish-bottom-1",
+pub const SIXWELL_1: PlateBaselineAsset = PlateBaselineAsset {
+    id: "6well-1",
     plate_type: PlateType::PetriDish,
-    view: PlateView::Bottom,
-    source_size: ImageSize {
-        width: 3434,
-        height: 3434,
-    },
-    image_jpeg: include_bytes!("../assets/bottom/petridish-1.jpeg"),
-    growth_area: Roi::Circle {
-        x: 1750,
-        y: 1750,
-        radius: 1264,
-    },
-};
-
-pub const SIXWELL_TOP_1: PlateBaselineAsset = PlateBaselineAsset {
-    id: "6well-top-1",
-    plate_type: PlateType::PetriDish,
-    view: PlateView::Top,
     source_size: ImageSize {
         width: 3496,
         height: 3496,
     },
-    image_jpeg: include_bytes!("../assets/top/6well-1.jpeg"),
+    frontlit_image_jpeg: include_bytes!("../assets/top/6well-1.jpeg"),
+    backlit_image_jpeg: include_bytes!("../assets/bottom/6well-1.jpeg"),
     growth_area: Roi::Circle {
         x: 1730,
         y: 1694,
@@ -91,15 +73,15 @@ pub const SIXWELL_TOP_1: PlateBaselineAsset = PlateBaselineAsset {
     },
 };
 
-pub const SIXWELL_TOP_2: PlateBaselineAsset = PlateBaselineAsset {
-    id: "6well-top-2",
+pub const SIXWELL_2: PlateBaselineAsset = PlateBaselineAsset {
+    id: "6well-2",
     plate_type: PlateType::PetriDish,
-    view: PlateView::Top,
     source_size: ImageSize {
         width: 2800,
         height: 2800,
     },
-    image_jpeg: include_bytes!("../assets/top/6well-2.jpeg"),
+    frontlit_image_jpeg: include_bytes!("../assets/top/6well-2.jpeg"),
+    backlit_image_jpeg: include_bytes!("../assets/bottom/6well-2.jpeg"),
     growth_area: Roi::Circle {
         x: 1377,
         y: 1374,
@@ -107,31 +89,15 @@ pub const SIXWELL_TOP_2: PlateBaselineAsset = PlateBaselineAsset {
     },
 };
 
-pub const SIXWELL_BOTTOM_2: PlateBaselineAsset = PlateBaselineAsset {
-    id: "6well-bottom-2",
+pub const NINETYSIXWELL_1: PlateBaselineAsset = PlateBaselineAsset {
+    id: "96well-1",
     plate_type: PlateType::PetriDish,
-    view: PlateView::Bottom,
-    source_size: ImageSize {
-        width: 2800,
-        height: 2800,
-    },
-    image_jpeg: include_bytes!("../assets/bottom/6well-2.jpeg"),
-    growth_area: Roi::Circle {
-        x: 1377,
-        y: 1374,
-        radius: 1220,
-    },
-};
-
-pub const NINETYSIXWELL_TOP_1: PlateBaselineAsset = PlateBaselineAsset {
-    id: "96well-top-1",
-    plate_type: PlateType::PetriDish,
-    view: PlateView::Top,
     source_size: ImageSize {
         width: 618,
         height: 618,
     },
-    image_jpeg: include_bytes!("../assets/top/96well-1.jpeg"),
+    frontlit_image_jpeg: include_bytes!("../assets/top/96well-1.jpeg"),
+    backlit_image_jpeg: include_bytes!("../assets/bottom/96well-1.jpeg"),
     growth_area: Roi::Circle {
         x: 305,
         y: 287,
@@ -139,31 +105,15 @@ pub const NINETYSIXWELL_TOP_1: PlateBaselineAsset = PlateBaselineAsset {
     },
 };
 
-pub const NINETYSIXWELL_BOTTOM_1: PlateBaselineAsset = PlateBaselineAsset {
-    id: "96well-bottom-1",
-    plate_type: PlateType::PetriDish,
-    view: PlateView::Bottom,
-    source_size: ImageSize {
-        width: 618,
-        height: 618,
-    },
-    image_jpeg: include_bytes!("../assets/bottom/96well-1.jpeg"),
-    growth_area: Roi::Circle {
-        x: 305,
-        y: 287,
-        radius: 230,
-    },
-};
-
-pub const OMNITRAY_TOP_1: PlateBaselineAsset = PlateBaselineAsset {
-    id: "omnitray-top-1",
+pub const OMNITRAY_1: PlateBaselineAsset = PlateBaselineAsset {
+    id: "omnitray-1",
     plate_type: PlateType::OmniTray,
-    view: PlateView::Top,
     source_size: ImageSize {
         width: 3270,
         height: 4362,
     },
-    image_jpeg: include_bytes!("../assets/top/omnitray-1.jpeg"),
+    frontlit_image_jpeg: include_bytes!("../assets/top/omnitray-1.jpeg"),
+    backlit_image_jpeg: include_bytes!("../assets/bottom/omnitray-1.jpeg"),
     growth_area: Roi::Rect {
         x: 582,
         y: 444,
@@ -172,67 +122,50 @@ pub const OMNITRAY_TOP_1: PlateBaselineAsset = PlateBaselineAsset {
     },
 };
 
-pub const OMNITRAY_BOTTOM_1: PlateBaselineAsset = PlateBaselineAsset {
-    id: "omnitray-bottom-1",
-    plate_type: PlateType::OmniTray,
-    view: PlateView::Bottom,
-    source_size: ImageSize {
-        width: 3270,
-        height: 4362,
-    },
-    image_jpeg: include_bytes!("../assets/bottom/omnitray-1.jpeg"),
-    growth_area: Roi::Rect {
-        x: 582,
-        y: 444,
-        width: 2170,
-        height: 3426,
-    },
-};
-
-pub const BUILTIN_PLATE_BASELINES: &[PlateBaselineAsset] = &[
-    PETRIDISH_TOP_1,
-    PETRIDISH_BOTTOM_1,
-    SIXWELL_TOP_1,
-    SIXWELL_TOP_2,
-    SIXWELL_BOTTOM_2,
-    NINETYSIXWELL_TOP_1,
-    NINETYSIXWELL_BOTTOM_1,
-    OMNITRAY_TOP_1,
-    OMNITRAY_BOTTOM_1,
-];
+pub const BUILTIN_PLATE_BASELINES: &[PlateBaselineAsset] =
+    &[PETRIDISH_1, SIXWELL_1, SIXWELL_2, NINETYSIXWELL_1, OMNITRAY_1];
 
 pub fn builtin_plate_baseline_by_id(id: &str) -> Option<PlateBaselineAsset> {
-    BUILTIN_PLATE_BASELINES
-        .iter()
-        .cloned()
-        .find(|asset| asset.id == id)
-}
+    let canonical_id = match id {
+        "petridish-top-1" | "petridish-bottom-1" => "petridish-1",
+        "6well-top-1" | "6well-bottom-1" => "6well-1",
+        "6well-top-2" | "6well-bottom-2" => "6well-2",
+        "96well-top-1" | "96well-bottom-1" => "96well-1",
+        "omnitray-top-1" | "omnitray-bottom-1" => "omnitray-1",
+        other => other,
+    };
 
-pub fn builtin_plate_baseline(
-    plate_type: PlateType,
-    view: PlateView,
-) -> Option<PlateBaselineAsset> {
     BUILTIN_PLATE_BASELINES
         .iter()
         .cloned()
-        .find(|asset| asset.plate_type == plate_type && asset.view == view)
+        .find(|asset| asset.id == canonical_id)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{BUILTIN_PLATE_BASELINES, PlateType, PlateView, builtin_plate_baseline};
+    use super::{BUILTIN_PLATE_BASELINES, PlateType, builtin_plate_baseline_by_id};
+    use synthris_core::IlluminationMode;
 
     #[test]
-    fn builtin_assets_decode() {
+    fn builtin_assets_decode_for_both_illumination_modes() {
         for asset in BUILTIN_PLATE_BASELINES {
-            let plate = asset.clone().decode().expect("asset decodes");
-            assert_eq!(plate.source_size(), asset.source_size);
+            let frontlit = asset
+                .clone()
+                .decode(IlluminationMode::Frontlit)
+                .expect("frontlit decodes");
+            let backlit = asset
+                .clone()
+                .decode(IlluminationMode::Backlit)
+                .expect("backlit decodes");
+            assert_eq!(frontlit.source_size(), asset.source_size);
+            assert_eq!(backlit.source_size(), asset.source_size);
         }
     }
 
     #[test]
-    fn resolves_by_plate_type_and_view() {
-        let asset = builtin_plate_baseline(PlateType::PetriDish, PlateView::Top).expect("asset");
-        assert_eq!(asset.id, "petridish-top-1");
+    fn resolves_legacy_id_aliases() {
+        let asset = builtin_plate_baseline_by_id("petridish-top-1").expect("asset");
+        assert_eq!(asset.id, "petridish-1");
+        assert_eq!(asset.plate_type, PlateType::PetriDish);
     }
 }
