@@ -123,6 +123,38 @@ pub const SIXWELL_BOTTOM_2: PlateBaselineAsset = PlateBaselineAsset {
     },
 };
 
+pub const NINETYSIXWELL_TOP_1: PlateBaselineAsset = PlateBaselineAsset {
+    id: "96well-top-1",
+    plate_type: PlateType::PetriDish,
+    view: PlateView::Top,
+    source_size: ImageSize {
+        width: 618,
+        height: 618,
+    },
+    image_jpeg: include_bytes!("../assets/top/96well-1.jpeg"),
+    growth_area: Roi::Circle {
+        x: 305,
+        y: 287,
+        radius: 230,
+    },
+};
+
+pub const NINETYSIXWELL_BOTTOM_1: PlateBaselineAsset = PlateBaselineAsset {
+    id: "96well-bottom-1",
+    plate_type: PlateType::PetriDish,
+    view: PlateView::Bottom,
+    source_size: ImageSize {
+        width: 618,
+        height: 618,
+    },
+    image_jpeg: include_bytes!("../assets/bottom/96well-1.jpeg"),
+    growth_area: Roi::Circle {
+        x: 305,
+        y: 287,
+        radius: 230,
+    },
+};
+
 pub const OMNITRAY_TOP_1: PlateBaselineAsset = PlateBaselineAsset {
     id: "omnitray-top-1",
     plate_type: PlateType::OmniTray,
@@ -163,6 +195,8 @@ pub const BUILTIN_PLATE_BASELINES: &[PlateBaselineAsset] = &[
     SIXWELL_TOP_1,
     SIXWELL_TOP_2,
     SIXWELL_BOTTOM_2,
+    NINETYSIXWELL_TOP_1,
+    NINETYSIXWELL_BOTTOM_1,
     OMNITRAY_TOP_1,
     OMNITRAY_BOTTOM_1,
 ];
