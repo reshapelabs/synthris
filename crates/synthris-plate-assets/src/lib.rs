@@ -5,12 +5,20 @@ use synthris_core::{IlluminationMode, ImageSize, PlateBaseline, Roi};
 pub enum PlateType {
     PetriDish,
     OmniTray,
+    SingleWell,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WellFamily {
+    W6,
+    W96,
 }
 
 #[derive(Debug, Clone)]
 pub struct PlateBaselineAsset {
     pub id: &'static str,
     pub plate_type: PlateType,
+    pub well_family: Option<WellFamily>,
     pub source_size: ImageSize,
     pub frontlit_image_jpeg: &'static [u8],
     pub backlit_image_jpeg: &'static [u8],
@@ -44,6 +52,7 @@ impl PlateBaselineAsset {
 pub const PETRIDISH_1: PlateBaselineAsset = PlateBaselineAsset {
     id: "petridish-1",
     plate_type: PlateType::PetriDish,
+    well_family: None,
     source_size: ImageSize {
         width: 3434,
         height: 3434,
@@ -59,7 +68,8 @@ pub const PETRIDISH_1: PlateBaselineAsset = PlateBaselineAsset {
 
 pub const SIXWELL_1: PlateBaselineAsset = PlateBaselineAsset {
     id: "6well-1",
-    plate_type: PlateType::PetriDish,
+    plate_type: PlateType::SingleWell,
+    well_family: Some(WellFamily::W6),
     source_size: ImageSize {
         width: 3496,
         height: 3496,
@@ -75,7 +85,8 @@ pub const SIXWELL_1: PlateBaselineAsset = PlateBaselineAsset {
 
 pub const SIXWELL_2: PlateBaselineAsset = PlateBaselineAsset {
     id: "6well-2",
-    plate_type: PlateType::PetriDish,
+    plate_type: PlateType::SingleWell,
+    well_family: Some(WellFamily::W6),
     source_size: ImageSize {
         width: 2800,
         height: 2800,
@@ -91,7 +102,8 @@ pub const SIXWELL_2: PlateBaselineAsset = PlateBaselineAsset {
 
 pub const NINETYSIXWELL_1: PlateBaselineAsset = PlateBaselineAsset {
     id: "96well-1",
-    plate_type: PlateType::PetriDish,
+    plate_type: PlateType::SingleWell,
+    well_family: Some(WellFamily::W96),
     source_size: ImageSize {
         width: 618,
         height: 618,
@@ -108,6 +120,7 @@ pub const NINETYSIXWELL_1: PlateBaselineAsset = PlateBaselineAsset {
 pub const OMNITRAY_1: PlateBaselineAsset = PlateBaselineAsset {
     id: "omnitray-1",
     plate_type: PlateType::OmniTray,
+    well_family: None,
     source_size: ImageSize {
         width: 3270,
         height: 4362,
@@ -126,24 +139,15 @@ pub const BUILTIN_PLATE_BASELINES: &[PlateBaselineAsset] =
     &[PETRIDISH_1, SIXWELL_1, SIXWELL_2, NINETYSIXWELL_1, OMNITRAY_1];
 
 pub fn builtin_plate_baseline_by_id(id: &str) -> Option<PlateBaselineAsset> {
-    let canonical_id = match id {
-        "petridish-top-1" | "petridish-bottom-1" => "petridish-1",
-        "6well-top-1" | "6well-bottom-1" => "6well-1",
-        "6well-top-2" | "6well-bottom-2" => "6well-2",
-        "96well-top-1" | "96well-bottom-1" => "96well-1",
-        "omnitray-top-1" | "omnitray-bottom-1" => "omnitray-1",
-        other => other,
-    };
-
     BUILTIN_PLATE_BASELINES
         .iter()
         .cloned()
-        .find(|asset| asset.id == canonical_id)
+        .find(|asset| asset.id == id)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{BUILTIN_PLATE_BASELINES, PlateType, builtin_plate_baseline_by_id};
+    use super::{BUILTIN_PLATE_BASELINES, PlateType, WellFamily, builtin_plate_baseline_by_id};
     use synthris_core::IlluminationMode;
 
     #[test]
@@ -163,9 +167,20 @@ mod tests {
     }
 
     #[test]
-    fn resolves_legacy_id_aliases() {
-        let asset = builtin_plate_baseline_by_id("petridish-top-1").expect("asset");
+    fn resolves_canonical_ids() {
+        let asset = builtin_plate_baseline_by_id("petridish-1").expect("asset");
         assert_eq!(asset.id, "petridish-1");
         assert_eq!(asset.plate_type, PlateType::PetriDish);
+        assert_eq!(asset.well_family, None);
+    }
+
+    #[test]
+    fn single_well_assets_are_tagged_by_family() {
+        let six = builtin_plate_baseline_by_id("6well-1").expect("asset");
+        assert_eq!(six.plate_type, PlateType::SingleWell);
+        assert_eq!(six.well_family, Some(WellFamily::W6));
+        let ninety_six = builtin_plate_baseline_by_id("96well-1").expect("asset");
+        assert_eq!(ninety_six.plate_type, PlateType::SingleWell);
+        assert_eq!(ninety_six.well_family, Some(WellFamily::W96));
     }
 }
