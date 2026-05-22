@@ -208,21 +208,14 @@ pub fn builtin_plate_baseline_by_id(id: &str) -> Option<PlateBaselineAsset> {
         .find(|asset| asset.id == id)
 }
 
-pub fn builtin_plate_baseline(plate_type: PlateType, view: PlateView) -> Option<PlateBaselineAsset> {
+pub fn builtin_plate_baseline(
+    plate_type: PlateType,
+    view: PlateView,
+) -> Option<PlateBaselineAsset> {
     BUILTIN_PLATE_BASELINES
         .iter()
         .cloned()
         .find(|asset| asset.plate_type == plate_type && asset.view == view)
-}
-
-pub fn parse_plate_type(raw: &str) -> Result<PlateType> {
-    if raw.eq_ignore_ascii_case("Petri Dish") {
-        return Ok(PlateType::PetriDish);
-    }
-    if raw.eq_ignore_ascii_case("OmniTray") {
-        return Ok(PlateType::OmniTray);
-    }
-    bail!("unknown plate type id: {raw}")
 }
 
 #[cfg(test)]
