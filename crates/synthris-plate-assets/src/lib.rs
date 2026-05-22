@@ -11,6 +11,7 @@ pub enum PlateType {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WellFamily {
     W6,
+    W24,
     W96,
 }
 
@@ -117,6 +118,40 @@ pub const NINETYSIXWELL_1: PlateBaselineAsset = PlateBaselineAsset {
     },
 };
 
+pub const TWENTYFOURWELL_1: PlateBaselineAsset = PlateBaselineAsset {
+    id: "24well-1",
+    plate_type: PlateType::SingleWell,
+    well_family: Some(WellFamily::W24),
+    source_size: ImageSize {
+        width: 2202,
+        height: 2202,
+    },
+    frontlit_image_jpeg: include_bytes!("../assets/top/24well-1.jpeg"),
+    backlit_image_jpeg: include_bytes!("../assets/bottom/24well-1.jpeg"),
+    growth_area: Roi::Circle {
+        x: 1190,
+        y: 916,
+        radius: 558,
+    },
+};
+
+pub const TWENTYFOURWELL_2: PlateBaselineAsset = PlateBaselineAsset {
+    id: "24well-2",
+    plate_type: PlateType::SingleWell,
+    well_family: Some(WellFamily::W24),
+    source_size: ImageSize {
+        width: 2202,
+        height: 2202,
+    },
+    frontlit_image_jpeg: include_bytes!("../assets/top/24well-2.jpeg"),
+    backlit_image_jpeg: include_bytes!("../assets/bottom/24well-2.jpeg"),
+    growth_area: Roi::Circle {
+        x: 1091,
+        y: 914,
+        radius: 558,
+    },
+};
+
 pub const OMNITRAY_1: PlateBaselineAsset = PlateBaselineAsset {
     id: "omnitray-1",
     plate_type: PlateType::OmniTray,
@@ -136,7 +171,15 @@ pub const OMNITRAY_1: PlateBaselineAsset = PlateBaselineAsset {
 };
 
 pub const BUILTIN_PLATE_BASELINES: &[PlateBaselineAsset] =
-    &[PETRIDISH_1, SIXWELL_1, SIXWELL_2, NINETYSIXWELL_1, OMNITRAY_1];
+    &[
+        PETRIDISH_1,
+        SIXWELL_1,
+        SIXWELL_2,
+        NINETYSIXWELL_1,
+        TWENTYFOURWELL_1,
+        TWENTYFOURWELL_2,
+        OMNITRAY_1,
+    ];
 
 pub fn builtin_plate_baseline_by_id(id: &str) -> Option<PlateBaselineAsset> {
     BUILTIN_PLATE_BASELINES
