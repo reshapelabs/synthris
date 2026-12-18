@@ -14,6 +14,7 @@ pub use profiles::{
 };
 pub use request::{
     BackgroundMode, CfuSpec, ColonyAnnotation, GeneratedFrame, IlluminationMode, LookPreset,
-    OpacityClass, PhasePreset, SimulationManifest, SimulationRequest, TemperatureSpec, TimeSpec,
+    OpacityClass, PhasePreset, PlatingMode, SimulationManifest, SimulationRequest, SpiralGeometry,
+    TemperatureSpec, TimeSpec,
 };
 pub use roi::Roi;

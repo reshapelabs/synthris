@@ -16,3 +16,4 @@ serde_json.workspace = true
 toml.workspace = true
 tracing.workspace = true
 turbojpeg = { workspace = true, optional = true }
+spiral_plate = { git = "https://github.com/reshapelabs/spiral_plate.git", rev = "68184048dc27e70af07d14179131879a0ac86602" }

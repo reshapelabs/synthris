@@ -35,6 +35,7 @@ pub struct PoissonDiscDelayV1Params {
 #[derive(Debug)]
 pub struct SeedingInput<'a> {
     pub roi: &'a Roi,
+    pub layout: Option<&'a super::spiral::Layout>,
     pub count: u32,
     pub max_radius_px: u32,
     pub opacity_class: OpacityClass,
@@ -71,24 +72,26 @@ pub fn poisson_disc_with_delay(
 
     while (out.len() as u32) < input.count && attempts < attempts_limit {
         attempts += 1;
-        let x = x0 as i32 + (rng.next_u32() % w.max(1)) as i32;
-        let y = y0 as i32 + (rng.next_u32() % h.max(1)) as i32;
-        if !input.roi.contains(x, y) {
-            continue;
-        }
-
-        let mut too_close = false;
-        for c in &out {
-            let dx = c.x - x;
-            let dy = c.y - y;
-            if dx * dx + dy * dy < min_dist * min_dist {
-                too_close = true;
-                break;
+        let (x, y) = if let Some(layout) = input.layout {
+            // Minimum-distance rejection would flatten the dense inner bands.
+            let Some(point) = layout.sample(rng) else {
+                continue;
+            };
+            point
+        } else {
+            let x = x0 as i32 + (rng.next_u32() % w.max(1)) as i32;
+            let y = y0 as i32 + (rng.next_u32() % h.max(1)) as i32;
+            if !input.roi.contains(x, y)
+                || out.iter().any(|c| {
+                    let dx = c.x - x;
+                    let dy = c.y - y;
+                    dx * dx + dy * dy < min_dist * min_dist
+                })
+            {
+                continue;
             }
-        }
-        if too_close {
-            continue;
-        }
+            (x, y)
+        };
 
         let delay_h = sample_lognormal_delay_h(rng, &params.onset);
         let opacity_multiplier = match input.opacity_class {

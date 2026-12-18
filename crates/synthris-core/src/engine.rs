@@ -6,6 +6,7 @@ mod optics;
 mod rng;
 mod seeding;
 mod shape;
+mod spiral;
 mod timeline;
 mod trace_metrics;
 
@@ -18,7 +19,8 @@ use tracing::{debug, info_span};
 use crate::plate::SimulationBackground;
 use crate::profiles::{IlluminationProfile, OrganismProfile};
 use crate::request::{
-    ColonyAnnotation, GeneratedFrame, LookPreset, OpacityClass, SimulationManifest, SimulationRequest,
+    ColonyAnnotation, GeneratedFrame, LookPreset, OpacityClass, SimulationManifest,
+    SimulationRequest, SpiralGeometry,
 };
 use crate::roi::Roi;
 use background::render_background;
@@ -56,6 +58,7 @@ pub struct Engine {
 pub struct FrameIterator {
     request: SimulationRequest,
     cfu_count: u32,
+    spiral_geometry: Option<SpiralGeometry>,
     width: u32,
     height: u32,
     elapsed: Vec<u64>,
@@ -115,6 +118,15 @@ impl FrameIterator {
             illumination_id: self.request.illumination_id.clone(),
             background_mode: self.request.background_mode,
             cfu_count: self.cfu_count,
+            seeded_colonies: Some(self.colony_seeds.len() as u32),
+            seed: Some(self.request.seed),
+            plating: self.request.plating,
+            spiral_geometry: self.spiral_geometry.clone(),
+            centers_px: self
+                .colony_seeds
+                .iter()
+                .map(|seed| [seed.x, seed.y])
+                .collect(),
             temperature_c: self.request.temperature.constant_c,
             start_after_seconds: self.request.time.start_after_seconds,
             duration_seconds: self.request.time.duration_seconds,
@@ -294,12 +306,8 @@ impl Engine {
             models.seeding.as_ref(),
             background,
         )?;
-        let (background_template, roi) = render_background(
-            shared.width,
-            shared.height,
-            background,
-            illumination,
-        )?;
+        let (background_template, roi) =
+            render_background(shared.width, shared.height, background, illumination)?;
         let frame_img = background_template.clone();
         let jpeg_capacity_estimate =
             (shared.width as usize * shared.height as usize / 4).max(16 * 1024);
@@ -307,6 +315,7 @@ impl Engine {
         Ok(FrameIterator {
             request: request.clone(),
             cfu_count: shared.cfu_count,
+            spiral_geometry: shared.spiral_geometry,
             width: shared.width,
             height: shared.height,
             elapsed: shared.elapsed,
@@ -336,12 +345,8 @@ impl Engine {
             models.seeding.as_ref(),
             background,
         )?;
-        let (background_template, roi) = render_background(
-            shared.width,
-            shared.height,
-            background,
-            illumination,
-        )?;
+        let (background_template, roi) =
+            render_background(shared.width, shared.height, background, illumination)?;
         let frame_img = background_template.clone();
         let roi_pixels = count_roi_pixels(shared.width, shared.height, &roi);
         Ok(GrowthTraceIterator {
@@ -355,8 +360,8 @@ impl Engine {
             height: shared.height,
             roi,
             roi_pixels,
+            seeded_colonies: shared.colony_seeds.len() as u32,
             colony_seeds: shared.colony_seeds,
-            seeded_colonies: shared.cfu_count,
         })
     }
 
@@ -406,7 +411,9 @@ impl Engine {
         let inferred_rmax = growth_model
             .inferred_rmax(request.temperature.constant_c)
             .max(8.0) as u32;
+        let layout = spiral::Layout::new(request.plating, &roi, width, height)?;
         let seeding_input = SeedingInput {
+            layout: layout.as_ref(),
             roi: &roi,
             count: cfu_count,
             max_radius_px: self.config.max_colony_radius_px.min(inferred_rmax),
@@ -422,6 +429,7 @@ impl Engine {
             height,
             elapsed,
             cfu_count,
+            spiral_geometry: layout.map(|l| l.geometry),
             colony_seeds,
         })
     }
@@ -432,6 +440,7 @@ struct IterationState {
     height: u32,
     elapsed: Vec<u64>,
     cfu_count: u32,
+    spiral_geometry: Option<SpiralGeometry>,
     colony_seeds: Vec<ColonySeed>,
 }
 
@@ -667,6 +676,7 @@ mod tests {
             illumination_id: "backlit".into(),
             background_mode,
             cfu: CfuSpec::Exact(20),
+            plating: Default::default(),
             time: TimeSpec {
                 start_after_seconds: 0,
                 duration_seconds: 24 * 3600,
@@ -778,6 +788,62 @@ mod tests {
         }
         assert_eq!(elapsed, trace_elapsed);
         assert_eq!(manifest.elapsed_seconds, trace_elapsed);
+    }
+
+    #[test]
+    fn radial_layout_is_repeatable_on_a_non_square_canvas() {
+        let engine = Engine::new(EngineConfig::default());
+        let mut req = test_request(BackgroundMode::Blankfield);
+        req.plating = crate::PlatingMode::WaspStandardLog { volume_ul: 100 };
+        req.width = 360;
+        req.height = 180;
+        let generate = || {
+            engine
+                .frame_iter(
+                    &req,
+                    &test_organism(),
+                    &test_illumination(IlluminationMode::Backlit),
+                    &SimulationBackground::Blankfield,
+                )
+                .unwrap()
+                .manifest()
+        };
+        let manifest = generate();
+        assert_eq!(manifest, generate());
+        assert_eq!(manifest.seed, Some(req.seed));
+        assert_eq!(manifest.plating, req.plating);
+        assert_eq!(manifest.centers_px.len(), 20);
+        assert_eq!(manifest.seeded_colonies, Some(20));
+        let geometry = manifest.spiral_geometry.unwrap();
+        assert_eq!(geometry.source, "S02402");
+        assert_eq!(geometry.center_px, [180., 90.]);
+        assert_eq!(geometry.pixels_per_mm, 2.);
+    }
+
+    #[test]
+    fn legacy_requests_default_to_uniform_and_report_actual_placements() {
+        let mut json = serde_json::to_value(test_request(BackgroundMode::Blankfield)).unwrap();
+        json.as_object_mut().unwrap().remove("plating");
+        let req: SimulationRequest = serde_json::from_value(json).unwrap();
+        assert_eq!(req.plating, crate::PlatingMode::Uniform);
+        let engine = Engine::new(EngineConfig::default());
+        let mut organism = test_organism();
+        let SeedingModelSpec::PoissonDiscDelayV1 {
+            min_dist_floor_px, ..
+        } = &mut organism.seeding_model;
+        *min_dist_floor_px = 500.;
+        let illum = test_illumination(IlluminationMode::Backlit);
+        let bg = SimulationBackground::Blankfield;
+        let manifest = engine
+            .frame_iter(&req, &organism, &illum, &bg)
+            .unwrap()
+            .manifest();
+        assert_eq!(manifest.cfu_count, 20);
+        assert_eq!(manifest.seeded_colonies, Some(1));
+        assert_eq!(manifest.centers_px.len(), 1);
+        assert!(manifest.spiral_geometry.is_none());
+        let mut trace = engine.trace_iter(&req, &organism, &illum, &bg).unwrap();
+        assert_eq!(trace.next().unwrap().seeded_colonies, 1);
     }
 
     #[test]

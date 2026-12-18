@@ -7,10 +7,10 @@ use clap::{Parser, Subcommand, ValueEnum};
 use pprof::{ProfilerGuard, protos::Message};
 use synthris_core::{
     BackgroundMode, CfuSpec, Engine, EngineConfig, IlluminationProfile, LookPreset, OpacityClass,
-    OrganismProfile, PhasePreset, PlateBaseline, ProfileDb, ProfileDbConfig,
+    OrganismProfile, PhasePreset, PlateBaseline, PlatingMode, ProfileDb, ProfileDbConfig,
     SimulationBackground, SimulationRequest, TemperatureSpec, TimeSpec,
 };
-use synthris_plate_assets::{BUILTIN_PLATE_BASELINES, builtin_plate_baseline_by_id};
+use synthris_plate_assets::{BUILTIN_PLATE_BASELINES, PlateType, builtin_plate_baseline_by_id};
 use tokio::fs;
 use tracing::info;
 use tracing_subscriber::EnvFilter;
@@ -38,6 +38,8 @@ enum Command {
         organism: Option<String>,
         #[arg(short = 'c', long)]
         cfu: Option<String>,
+        #[command(flatten)]
+        placement: PlacementArgs,
         #[arg(short = 'i', long)]
         illumination: Option<String>,
         #[arg(short = 'p', long)]
@@ -88,6 +90,8 @@ enum Command {
         organism: Option<String>,
         #[arg(short = 'c', long)]
         cfu: Option<String>,
+        #[command(flatten)]
+        placement: PlacementArgs,
         #[arg(short = 'i', long)]
         illumination: Option<String>,
         #[arg(short = 'p', long)]
@@ -132,6 +136,40 @@ enum Command {
         #[command(subcommand)]
         command: PerfCommand,
     },
+}
+
+#[derive(Debug, Clone, Copy, Default, ValueEnum)]
+enum PlatingArg {
+    #[default]
+    Uniform,
+    WaspStandardLog,
+}
+
+#[derive(Debug, Default, clap::Args)]
+struct PlacementArgs {
+    /// Spatial distribution of synthetic object centers.
+    #[arg(long, value_enum, default_value = "uniform")]
+    plating: PlatingArg,
+    /// WASP standard logarithmic profile (50, 100 or 200 µL).
+    #[arg(long)]
+    volume_ul: Option<u16>,
+}
+
+impl PlacementArgs {
+    fn resolve(self) -> Result<PlatingMode> {
+        match (self.plating, self.volume_ul) {
+            (PlatingArg::Uniform, None) => Ok(PlatingMode::Uniform),
+            (PlatingArg::Uniform, Some(_)) => {
+                bail!("--volume-ul requires --plating wasp-standard-log")
+            }
+            (PlatingArg::WaspStandardLog, Some(volume_ul)) => {
+                Ok(PlatingMode::WaspStandardLog { volume_ul })
+            }
+            (PlatingArg::WaspStandardLog, None) => {
+                bail!("--plating wasp-standard-log requires --volume-ul")
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -279,6 +317,7 @@ async fn main() -> Result<()> {
             fps,
             organism,
             cfu,
+            placement,
             illumination,
             plate_profile,
             background_mode,
@@ -302,6 +341,7 @@ async fn main() -> Result<()> {
                 fps,
                 organism,
                 cfu,
+                placement,
                 illumination,
                 plate_profile,
                 background_mode,
@@ -325,6 +365,7 @@ async fn main() -> Result<()> {
             out,
             organism,
             cfu,
+            placement,
             illumination,
             plate_profile,
             background_mode,
@@ -345,6 +386,7 @@ async fn main() -> Result<()> {
                 out.as_deref(),
                 organism,
                 cfu,
+                placement,
                 illumination,
                 plate_profile,
                 background_mode,
@@ -371,6 +413,7 @@ async fn main() -> Result<()> {
 struct RequestBuildOptions {
     organism: Option<String>,
     cfu: Option<String>,
+    placement: PlacementArgs,
     illumination: Option<String>,
     plate_baseline: Option<String>,
     background_mode: Option<BackgroundModeArg>,
@@ -395,6 +438,7 @@ async fn run_generate(
     fps: u32,
     organism: Option<String>,
     cfu: Option<String>,
+    placement: PlacementArgs,
     illumination: Option<String>,
     plate_profile: Option<String>,
     background_mode: Option<BackgroundModeArg>,
@@ -417,6 +461,7 @@ async fn run_generate(
         RequestBuildOptions {
             organism,
             cfu,
+            placement,
             illumination,
             plate_baseline: plate_profile,
             background_mode,
@@ -525,6 +570,7 @@ async fn run_trace(
     out: Option<&Path>,
     organism: Option<String>,
     cfu: Option<String>,
+    placement: PlacementArgs,
     illumination: Option<String>,
     plate_profile: Option<String>,
     background_mode: Option<BackgroundModeArg>,
@@ -546,6 +592,7 @@ async fn run_trace(
         RequestBuildOptions {
             organism,
             cfu,
+            placement,
             illumination,
             plate_baseline: plate_profile,
             background_mode,
@@ -619,7 +666,8 @@ fn build_simulation_request(
     };
 
     let config = EngineConfig::default();
-    let source_dims = source_dims_for_request(background_mode_resolved, plate_baseline_id.as_deref());
+    let source_dims =
+        source_dims_for_request(background_mode_resolved, plate_baseline_id.as_deref());
     if warn_missing_source_dims
         && background_mode_resolved == BackgroundMode::PlateImage
         && source_dims.is_none()
@@ -644,6 +692,7 @@ fn build_simulation_request(
             illumination_id,
             background_mode: background_mode_resolved,
             cfu: cfu_spec,
+            plating: options.placement.resolve()?,
             time: TimeSpec {
                 start_after_seconds,
                 duration_seconds,
@@ -685,6 +734,11 @@ fn resolve_render_inputs(
             let id = plate_baseline_id.context("--plate-profile is required for plate mode")?;
             let asset = builtin_plate_baseline_by_id(id)
                 .ok_or_else(|| anyhow::anyhow!("unknown plate baseline: {id}"))?;
+            if matches!(req.plating, PlatingMode::WaspStandardLog { .. })
+                && asset.plate_type != PlateType::PetriDish
+            {
+                bail!("WASP placement requires a Petri dish or blankfield");
+            }
             let plate: PlateBaseline = asset.decode(illumination.mode)?;
             SimulationBackground::PlateBaseline(plate)
         }
@@ -701,10 +755,7 @@ async fn run_plate(command: PlateCommand) -> Result<()> {
             for item in items {
                 println!(
                     "{}\t{:?}\t{}x{}",
-                    item.id,
-                    item.plate_type,
-                    item.source_size.width,
-                    item.source_size.height
+                    item.id, item.plate_type, item.source_size.width, item.source_size.height
                 );
             }
             Ok(())
@@ -739,6 +790,7 @@ async fn run_perf(command: PerfCommand) -> Result<()> {
                     12,
                     Some(organism.clone()),
                     Some(cfu.clone()),
+                    PlacementArgs::default(),
                     Some(illumination.clone()),
                     Some(plate_profile.clone()),
                     Some(BackgroundModeArg::Plate),
@@ -793,6 +845,7 @@ async fn run_perf(command: PerfCommand) -> Result<()> {
                 12,
                 Some(organism.clone()),
                 Some(cfu),
+                PlacementArgs::default(),
                 Some(illumination),
                 Some(plate_profile),
                 Some(BackgroundModeArg::Plate),
@@ -1000,11 +1053,44 @@ fn resolve_output_size(
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::{parse_cfu_spec, parse_time_span, parse_time_span_allow_zero, resolve_output_size};
     use synthris_core::CfuSpec;
+
+    #[test]
+    fn volume_is_required_only_for_wasp() {
+        use super::{PlacementArgs, PlatingArg, PlatingMode};
+        assert_eq!(
+            PlacementArgs::default().resolve().unwrap(),
+            PlatingMode::Uniform
+        );
+        assert!(
+            PlacementArgs {
+                volume_ul: Some(50),
+                ..Default::default()
+            }
+            .resolve()
+            .is_err()
+        );
+        assert!(
+            PlacementArgs {
+                plating: PlatingArg::WaspStandardLog,
+                volume_ul: None
+            }
+            .resolve()
+            .is_err()
+        );
+        assert_eq!(
+            PlacementArgs {
+                plating: PlatingArg::WaspStandardLog,
+                volume_ul: Some(200)
+            }
+            .resolve()
+            .unwrap(),
+            PlatingMode::WaspStandardLog { volume_ul: 200 }
+        );
+    }
 
     #[test]
     fn parse_cfu_supports_exact_and_range() {

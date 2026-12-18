@@ -57,12 +57,32 @@ pub struct TemperatureSpec {
     pub constant_c: f32,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PlatingMode {
+    #[default]
+    Uniform,
+    WaspStandardLog {
+        volume_ul: u16,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpiralGeometry {
+    pub center_px: [f64; 2],
+    pub pixels_per_mm: f64,
+    pub source: String,
+    pub calibration_revision: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SimulationRequest {
     pub organism_id: String,
     pub illumination_id: String,
     pub background_mode: BackgroundMode,
     pub cfu: CfuSpec,
+    #[serde(default)]
+    pub plating: PlatingMode,
     pub time: TimeSpec,
     pub temperature: TemperatureSpec,
     pub phase: PhasePreset,
@@ -96,7 +116,19 @@ pub struct SimulationManifest {
     pub organism_id: String,
     pub illumination_id: String,
     pub background_mode: BackgroundMode,
+    /// Requested count after resolving a range.
     pub cfu_count: u32,
+    #[serde(default)]
+    pub seeded_colonies: Option<u32>,
+    #[serde(default)]
+    pub seed: Option<u64>,
+    #[serde(default)]
+    pub plating: PlatingMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spiral_geometry: Option<SpiralGeometry>,
+    /// Input centers in canvas pixels, before visibility and growth effects.
+    #[serde(default)]
+    pub centers_px: Vec<[i32; 2]>,
     pub temperature_c: f32,
     pub start_after_seconds: u64,
     pub duration_seconds: u64,

@@ -1638,6 +1638,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "spiral_plate"
+version = "0.2.0"
+source = "git+https://github.com/reshapelabs/spiral_plate.git?rev=68184048dc27e70af07d14179131879a0ac86602#68184048dc27e70af07d14179131879a0ac86602"
+
+[[package]]
 name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1715,6 +1720,7 @@ dependencies = [
  "image",
  "serde",
  "serde_json",
+ "spiral_plate",
  "toml",
  "tracing",
  "turbojpeg",
