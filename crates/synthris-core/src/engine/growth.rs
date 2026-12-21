@@ -1,5 +1,8 @@
+use crate::OrganismProfile;
 use crate::profiles::{GrowthModelSpec, TemperatureCardinalProfile};
-use crate::request::PhasePreset;
+use crate::request::{PhasePreset, TimeSpec};
+use anyhow::{Result, ensure};
+use std::ops::RangeInclusive;
 
 #[derive(Debug, Clone, Copy)]
 pub struct GrowthInput<'a> {
@@ -16,6 +19,70 @@ pub struct GrowthState {
     pub biomass_norm: f32,
     pub viability_norm: f32,
     pub roughness_norm: f32,
+}
+
+impl OrganismProfile {
+    /// Sample a typical colony's radius increase at equally spaced times.
+    /// Progress must increase from at least 0 to less than 1. The window uses
+    /// mean onset and no temperature jitter. Steps round up to whole seconds.
+    pub fn growth_window(
+        &self,
+        temperature_c: f32,
+        phase: PhasePreset,
+        progress: RangeInclusive<f32>,
+        frame_count: usize,
+    ) -> Result<TimeSpec> {
+        let (start, end) = progress.into_inner();
+        ensure!(temperature_c.is_finite(), "temperature must be finite");
+        ensure!(
+            0.0 <= start && start < end && end < 1.0,
+            "expected 0 <= start < end < 1"
+        );
+        ensure!(
+            frame_count >= 2,
+            "growth window requires at least two frames"
+        );
+
+        // Search the renderer's curve directly so timing follows model changes.
+        let onset_h = self.seeding_model.onset.mean_min / 60.0;
+        let progress_at = |seconds: u32| {
+            let input = GrowthInput {
+                temperature_c,
+                phase,
+                age_h: (seconds as f32 / 3600.0 - onset_h).max(0.0),
+                temp_cardinal: &self.temperature_cardinal,
+                temp_opt_offset_c: 0.0,
+            };
+            gompertz_state_v1(&self.growth_model, &input).biomass_norm
+        };
+        ensure!(progress_at(u32::MAX) >= end, "growth target is unreachable");
+        let first_second = |target: f32| {
+            let (mut lo, mut hi) = (0u32, u32::MAX);
+            while lo < hi {
+                let mid = lo.midpoint(hi);
+                if progress_at(mid) < target {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
+            u64::from(lo)
+        };
+
+        let start_after_seconds = first_second(start);
+        let intervals = (frame_count - 1) as u64;
+        let span = first_second(end) - start_after_seconds;
+        ensure!(
+            intervals <= span,
+            "too many frames for whole-second growth steps"
+        );
+        let step_seconds = span.div_ceil(intervals);
+        Ok(TimeSpec {
+            start_after_seconds,
+            duration_seconds: intervals * step_seconds,
+            step_seconds,
+        })
+    }
 }
 
 pub fn gompertz_state_v1(params: &GrowthModelSpec, input: &GrowthInput<'_>) -> GrowthState {
@@ -103,6 +170,57 @@ pub fn cardinal_phi_with_opt_offset(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn growth_window_tracks_the_rendered_radius() {
+        let db = crate::ProfileDb::load(&Default::default()).unwrap();
+        for profile in db.organisms.values() {
+            for (phase, temperature_c) in [
+                (PhasePreset::Early, 15.0),
+                (PhasePreset::Mid, 30.0),
+                (PhasePreset::Late, 37.0),
+            ] {
+                let time = profile
+                    .growth_window(temperature_c, phase, 0.1..=0.85, 7)
+                    .unwrap();
+                assert_eq!(time.duration_seconds, 6 * time.step_seconds);
+                let model = &profile.growth_model;
+                let max = inferred_rmax(model, &profile.temperature_cardinal, temperature_c);
+                for (elapsed, expected) in [(0, 0.1), (time.duration_seconds, 0.85)] {
+                    let input = GrowthInput {
+                        temperature_c,
+                        phase,
+                        age_h: (time.start_after_seconds + elapsed) as f32 / 3600.0
+                            - profile.seeding_model.onset.mean_min / 60.0,
+                        temp_cardinal: &profile.temperature_cardinal,
+                        temp_opt_offset_c: 0.0,
+                    };
+                    let radius = gompertz_state_v1(model, &input).radius_px;
+                    let fraction = (radius - model.r0_px) / (max - model.r0_px);
+                    assert!((fraction - expected).abs() < 0.001);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn growth_window_rejects_invalid_requests() {
+        let db = crate::ProfileDb::load(&Default::default()).unwrap();
+        let profile = db.organism("zenth").unwrap();
+        for (start, end, count) in [
+            (-0.1, 0.9, 2),
+            (0.7, 0.5, 2),
+            (0.1, 1.0, 2),
+            (0.1, 0.9, 1),
+            (0.1, 0.9, usize::MAX),
+        ] {
+            assert!(
+                profile
+                    .growth_window(22.0, PhasePreset::Mid, start..=end, count)
+                    .is_err()
+            );
+        }
+    }
 
     fn test_cardinal() -> TemperatureCardinalProfile {
         TemperatureCardinalProfile {
