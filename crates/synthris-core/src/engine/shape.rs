@@ -15,6 +15,8 @@ pub struct ColonyMorphology {
 
 #[derive(Debug, Clone, Copy)]
 pub struct GeometryInput {
+    /// Squared radial position relative to the reference exposure.
+    pub field: f32,
     pub light: [f32; 2],
     pub dx: f32,
     pub dy: f32,
@@ -133,15 +135,16 @@ fn noise(x: f32, y: f32, seed: u32) -> f32 {
     row(j) * (1.0 - v) + row(j + 1) * v
 }
 
-fn blur_radius(radius: f32) -> f32 {
-    (radius * 0.20).clamp(1.0, 6.0)
+fn blur_radius(radius: f32, field: f32) -> f32 {
+    (radius * 0.20).clamp(1.0, 6.0) * (1.0 + 0.4 * field)
 }
 
 const MAX_DISTORTION: f32 = 0.18;
 
 pub fn extent(input: &GeometryInput, axis_scale: f32) -> i32 {
     let radius = input.radius_px * input.morphology.spread_bias.max(0.5);
-    ((radius * (1.0 + MAX_DISTORTION) + blur_radius(radius)) * axis_scale).ceil() as i32
+    ((radius * (1.0 + MAX_DISTORTION) + blur_radius(radius, input.field)) * axis_scale).ceil()
+        as i32
 }
 
 fn sample_shape(
@@ -153,7 +156,8 @@ fn sample_shape(
     let morphology = input.morphology;
     let growth = input.growth_state;
     let radius = input.radius_px * morphology.spread_bias.max(0.5);
-    if normalized_radius > 1.0 + MAX_DISTORTION + blur_radius(radius) / radius {
+    let blur = blur_radius(radius, input.field);
+    if normalized_radius > 1.0 + MAX_DISTORTION + blur / radius {
         return None;
     }
 
@@ -167,12 +171,12 @@ fn sample_shape(
         (roughness * (0.49 * coarse + 0.065 * fine)).clamp(-MAX_DISTORTION, MAX_DISTORTION);
     let boundary = 1.0 + distortion;
     let distance = (boundary - normalized_radius) * radius;
-    if distance <= -blur_radius(radius) {
+    if distance <= -blur {
         return None;
     }
 
     // A soft pixel footprint covers both sides of the contour.
-    let coverage = smooth(0.5 + 0.5 * distance / blur_radius(radius));
+    let coverage = smooth(0.5 + 0.5 * distance / blur);
     // Blur mixes the outer rim with material just inside the contour.
     let r = (normalized_radius / boundary).min(0.95);
     let dome = (1.0 - r * r).powf((0.5 * edge_hardness).max(0.1));
@@ -192,7 +196,10 @@ fn sample_shape(
     let across = x * ly - y * lx;
     let slope = along - 0.48 - 0.09 * coarse;
     let highlight = smooth(1.0 - 12.0 * slope * slope - 5.0 * across * across);
-    let relief = 0.106 * along + 0.45 * texture + gloss * highlight * (0.72 + 0.35 * fine);
+    let relief = -0.02 * input.field
+        + 0.106 * along
+        + 0.45 * texture
+        + gloss * highlight * (0.72 + 0.35 * fine);
     Some(GeometrySample {
         coverage,
         edge_weight: dome,

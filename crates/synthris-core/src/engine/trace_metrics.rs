@@ -2,7 +2,7 @@ use image::RgbImage;
 
 use super::models::ModelBundle;
 use super::seeding::ColonySeed;
-use super::{GrowthTraceSample, SimulationRequest, paint_colony, percentile_sorted};
+use super::{GrowthTraceSample, SimulationRequest, percentile_sorted, surface};
 use crate::roi::Roi;
 
 pub(super) fn compute_trace_sample(
@@ -10,8 +10,6 @@ pub(super) fn compute_trace_sample(
     elapsed_seconds: u64,
     t_h: f32,
     seeded_colonies: u32,
-    width: u32,
-    height: u32,
     roi_pixels: u32,
     roi: &Roi,
     colony_seeds: &[ColonySeed],
@@ -23,39 +21,18 @@ pub(super) fn compute_trace_sample(
         .as_mut()
         .copy_from_slice(background_template.as_raw());
 
-    let mut radii = Vec::with_capacity(colony_seeds.len());
-    let mut occupied_mask = vec![false; (width as usize) * (height as usize)];
-
-    for colony in colony_seeds {
-        let age_h = (t_h - colony.onset_h).max(0.0);
-        let growth_state = models.growth.eval_state(
-            age_h,
-            request.temperature.constant_c,
-            request.phase,
-            colony.temp_opt_offset_c,
-        );
-        let radius = growth_state.radius_px;
-        if radius <= 0.05 {
-            continue;
-        }
-        radii.push(radius);
-
-        paint_colony(
-            frame_img,
-            background_template,
-            Some(&mut occupied_mask),
-            colony,
-            age_h,
-            growth_state,
-            request.temperature.constant_c,
-            request.opacity_class,
-            request.look,
-            roi,
-            models,
-        );
-    }
-
-    let occupied_pixels = occupied_mask.iter().filter(|&&v| v).count() as u32;
+    let mut stats = surface::SurfaceStats::default();
+    let annotations = surface::paint(
+        frame_img,
+        request,
+        roi,
+        colony_seeds,
+        models,
+        t_h,
+        Some(&mut stats),
+    );
+    let mut radii: Vec<_> = annotations.into_iter().map(|a| a.radius_px).collect();
+    let occupied_pixels = stats.occupied;
     radii.sort_by(f32::total_cmp);
     let visible_colonies = radii.len() as u32;
     let radius_sum: f32 = radii.iter().sum();
@@ -76,25 +53,9 @@ pub(super) fn compute_trace_sample(
             .sum::<f32>()
             / visible_colonies as f32
     };
-    let (mean_colony_r, mean_colony_g, mean_colony_b) = if occupied_pixels == 0 {
-        (0.0, 0.0, 0.0)
-    } else {
-        let rgb = frame_img.as_raw();
-        let mut sum_r = 0.0f32;
-        let mut sum_g = 0.0f32;
-        let mut sum_b = 0.0f32;
-        for (idx, occupied) in occupied_mask.iter().enumerate() {
-            if !occupied {
-                continue;
-            }
-            let off = idx * 3;
-            sum_r += rgb[off] as f32;
-            sum_g += rgb[off + 1] as f32;
-            sum_b += rgb[off + 2] as f32;
-        }
-        let denom = occupied_pixels as f32;
-        (sum_r / denom, sum_g / denom, sum_b / denom)
-    };
+    let [mean_colony_r, mean_colony_g, mean_colony_b] = stats
+        .sums
+        .map(|sum| sum as f32 / occupied_pixels.max(1) as f32);
 
     GrowthTraceSample {
         elapsed_seconds,
