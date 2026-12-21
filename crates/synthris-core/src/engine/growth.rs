@@ -1,4 +1,4 @@
-use crate::profiles::TemperatureCardinalProfile;
+use crate::profiles::{GrowthModelSpec, TemperatureCardinalProfile};
 use crate::request::PhasePreset;
 
 #[derive(Debug, Clone, Copy)]
@@ -18,21 +18,7 @@ pub struct GrowthState {
     pub roughness_norm: f32,
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct GompertzRadiusV2Params {
-    pub mu_max_ref_h: f32,
-    pub lag_ref_h: f32,
-    pub n0_log10: f32,
-    pub nmax_log10: f32,
-    pub r0_px: f32,
-    pub rmax_ref_px: f32,
-    pub phase_early_scale: f32,
-    pub phase_mid_scale: f32,
-    pub phase_late_scale: f32,
-    pub rmax_temp_floor: f32,
-}
-
-pub fn gompertz_state_v1(params: &GompertzRadiusV2Params, input: &GrowthInput<'_>) -> GrowthState {
+pub fn gompertz_state_v1(params: &GrowthModelSpec, input: &GrowthInput<'_>) -> GrowthState {
     let phi = cardinal_phi_with_opt_offset(
         input.temperature_c,
         input.temp_cardinal,
@@ -75,7 +61,7 @@ pub fn gompertz_state_v1(params: &GompertzRadiusV2Params, input: &GrowthInput<'_
 }
 
 pub fn inferred_rmax(
-    params: &GompertzRadiusV2Params,
+    params: &GrowthModelSpec,
     card: &TemperatureCardinalProfile,
     temp_c: f32,
 ) -> f32 {
@@ -128,8 +114,9 @@ mod tests {
         }
     }
 
-    fn test_params() -> GompertzRadiusV2Params {
-        GompertzRadiusV2Params {
+    fn test_params() -> GrowthModelSpec {
+        GrowthModelSpec {
+            kind: Default::default(),
             mu_max_ref_h: 0.8,
             lag_ref_h: 2.5,
             n0_log10: 1.0,

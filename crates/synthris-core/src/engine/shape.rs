@@ -1,4 +1,4 @@
-use crate::profiles::PhenotypeKind;
+use crate::profiles::{GeometryModelSpec, PhenotypeKind};
 
 use super::growth::GrowthState;
 
@@ -34,68 +34,70 @@ pub struct GeometrySample {
     pub relief: f32,
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct RadialDomeV2Params {
-    pub edge_hardness: f32,
-    pub thickness_power: f32,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct AnisotropicBlobV1Params {
-    pub edge_hardness: f32,
-    pub thickness_power: f32,
-    pub anisotropy: f32,
-    pub angular_wobble: f32,
-    pub wobble_frequency: u32,
-}
-
-pub fn radial_dome_v2(
-    params: &RadialDomeV2Params,
-    input: &GeometryInput,
-) -> Option<GeometrySample> {
-    if input.radius_px <= 0.0 {
-        return None;
-    }
-    let spread = input.morphology.spread_bias.max(0.5);
-    let r = (input.dx * input.dx + input.dy * input.dy).sqrt() / (input.radius_px * spread);
-    sample_shape(r, params.edge_hardness, params.thickness_power, input)
-}
-
-pub fn anisotropic_blob_v1(
-    params: &AnisotropicBlobV1Params,
-    input: &GeometryInput,
-) -> Option<GeometrySample> {
-    if input.radius_px <= 0.0 {
-        return None;
+impl GeometryModelSpec {
+    pub(super) fn extent(&self, input: &GeometryInput) -> i32 {
+        let scale = match *self {
+            Self::RadialDomeV2 { .. } => 1.0,
+            Self::AnisotropicBlobV1 {
+                anisotropy,
+                angular_wobble,
+                ..
+            } => {
+                let (axis, wobble) = blob_scales(anisotropy, angular_wobble, input);
+                axis.max(axis.recip()) * (1.0 + wobble.abs())
+            }
+        };
+        let radius = input.radius_px * input.morphology.spread_bias.max(0.5);
+        ((radius * (1.0 + MAX_DISTORTION) + blur_radius(radius, input.field)) * scale).ceil() as i32
     }
 
-    let cos_a = input.morphology.angle_rad.cos();
-    let sin_a = input.morphology.angle_rad.sin();
+    pub(super) fn sample(&self, input: &GeometryInput) -> Option<GeometrySample> {
+        if input.radius_px <= 0.0 {
+            return None;
+        }
+        let spread = input.morphology.spread_bias.max(0.5);
+        match *self {
+            Self::RadialDomeV2 {
+                edge_hardness,
+                thickness_power,
+            } => {
+                let r =
+                    (input.dx * input.dx + input.dy * input.dy).sqrt() / (input.radius_px * spread);
+                sample_shape(r, edge_hardness, thickness_power, input)
+            }
+            Self::AnisotropicBlobV1 {
+                anisotropy,
+                angular_wobble,
+                wobble_frequency,
+                edge_hardness,
+                thickness_power,
+            } => {
+                let cos_a = input.morphology.angle_rad.cos();
+                let sin_a = input.morphology.angle_rad.sin();
 
-    let x_rot = input.dx * cos_a + input.dy * sin_a;
-    let y_rot = -input.dx * sin_a + input.dy * cos_a;
+                let x_rot = input.dx * cos_a + input.dy * sin_a;
+                let y_rot = -input.dx * sin_a + input.dy * cos_a;
 
-    let (base_anisotropy, wobble_gain) = blob_scales(params, input);
-    let theta = y_rot.atan2(x_rot);
-    let wobble = 1.0
-        + wobble_gain
-            * ((theta * params.wobble_frequency.max(1) as f32) + input.morphology.wobble_phase)
-                .sin();
+                let (base_anisotropy, wobble_gain) = blob_scales(anisotropy, angular_wobble, input);
+                let theta = y_rot.atan2(x_rot);
+                let wobble = 1.0
+                    + wobble_gain
+                        * ((theta * wobble_frequency.max(1) as f32)
+                            + input.morphology.wobble_phase)
+                            .sin();
 
-    let spread = input.morphology.spread_bias.max(0.5);
-    let ax = input.radius_px * base_anisotropy * spread;
-    let by = input.radius_px / base_anisotropy * spread;
-    let r_elliptic = ((x_rot / ax).powi(2) + (y_rot / by).powi(2)).sqrt() / wobble.max(0.2);
+                let ax = input.radius_px * base_anisotropy * spread;
+                let by = input.radius_px / base_anisotropy * spread;
+                let r_elliptic =
+                    ((x_rot / ax).powi(2) + (y_rot / by).powi(2)).sqrt() / wobble.max(0.2);
 
-    sample_shape(
-        r_elliptic,
-        params.edge_hardness,
-        params.thickness_power,
-        input,
-    )
+                sample_shape(r_elliptic, edge_hardness, thickness_power, input)
+            }
+        }
+    }
 }
 
-pub fn blob_scales(params: &AnisotropicBlobV1Params, input: &GeometryInput) -> (f32, f32) {
+fn blob_scales(anisotropy: f32, angular_wobble: f32, input: &GeometryInput) -> (f32, f32) {
     let phenotype_anisotropy = match input.morphology.phenotype {
         PhenotypeKind::SmoothRound => 0.8,
         PhenotypeKind::RoughIrregular => 1.25,
@@ -103,9 +105,9 @@ pub fn blob_scales(params: &AnisotropicBlobV1Params, input: &GeometryInput) -> (
     };
 
     let base_anisotropy = (1.0
-        + params.anisotropy * input.morphology.anisotropy_scale * phenotype_anisotropy)
+        + anisotropy * input.morphology.anisotropy_scale * phenotype_anisotropy)
         .clamp(0.65, 1.65);
-    let wobble_gain = params.angular_wobble.clamp(0.0, 0.6)
+    let wobble_gain = angular_wobble.clamp(0.0, 0.6)
         * (0.8 + input.morphology.edge_roughness * 0.7)
         * (0.7 + input.growth_state.roughness_norm * 0.6)
         * (0.9 + (input.age_h / 24.0).clamp(0.0, 1.0) * 0.2);
@@ -140,12 +142,6 @@ fn blur_radius(radius: f32, field: f32) -> f32 {
 }
 
 const MAX_DISTORTION: f32 = 0.18;
-
-pub fn extent(input: &GeometryInput, axis_scale: f32) -> i32 {
-    let radius = input.radius_px * input.morphology.spread_bias.max(0.5);
-    ((radius * (1.0 + MAX_DISTORTION) + blur_radius(radius, input.field)) * axis_scale).ceil()
-        as i32
-}
 
 fn sample_shape(
     normalized_radius: f32,

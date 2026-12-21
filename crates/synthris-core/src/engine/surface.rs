@@ -1,52 +1,52 @@
 use image::{Rgb, RgbImage};
 
-use super::models::ModelBundle;
 use super::seeding::ColonySeed;
 use super::shape::{GeometryInput, GeometrySample};
 use crate::{BackgroundMode, LookPreset, Roi, SimulationRequest};
+
+use super::{
+    growth,
+    optics::{ColonyOptics, Optics},
+};
+use crate::{
+    GeometryModelSpec, GrowthModelSpec, IlluminationProfile, OrganismProfile,
+    TemperatureCardinalProfile,
+};
+
+pub(super) struct RenderParams {
+    pub growth: GrowthModelSpec,
+    pub cardinal: TemperatureCardinalProfile,
+    pub geometry: GeometryModelSpec,
+    pub optics: Optics,
+}
+
+impl RenderParams {
+    pub fn new(organism: &OrganismProfile, illumination: &IlluminationProfile, scale: f32) -> Self {
+        let mut growth = organism.growth_model.clone();
+        growth.r0_px = (growth.r0_px * scale).max(0.6);
+        growth.rmax_ref_px = (growth.rmax_ref_px * scale).max(growth.r0_px + 0.5);
+        Self {
+            growth,
+            cardinal: organism.temperature_cardinal.clone(),
+            geometry: organism.geometry_model.clone(),
+            optics: Optics::new(organism, illumination),
+        }
+    }
+}
 
 struct Dome {
     x: i32,
     y: i32,
     extent: i32,
     geometry: GeometryInput,
-    kappa: f32,
-    radius_ratio: f32,
-}
-
-impl Dome {
-    fn shade(
-        &self,
-        base: Rgb<u8>,
-        sample: &GeometrySample,
-        request: &SimulationRequest,
-        models: &ModelBundle,
-    ) -> Rgb<u8> {
-        let mut color = base;
-        models.optics.shade(
-            &mut color,
-            sample,
-            self.geometry.growth_state,
-            self.geometry.morphology.phenotype,
-            request.opacity_class,
-            request.look,
-            self.kappa,
-            self.radius_ratio,
-        );
-        color
-    }
+    optics: ColonyOptics,
 }
 
 // Combine the silhouettes once. A smooth union of the dome heights rounds the
 // saddle between neighbors without accumulating opacity through the plate.
-fn merge(
-    parts: &[(&Dome, GeometrySample)],
-    base: Rgb<u8>,
-    request: &SimulationRequest,
-    models: &ModelBundle,
-) -> (Rgb<u8>, f32) {
+fn merge(parts: &[(&Dome, GeometrySample)], base: Rgb<u8>, optics: &Optics) -> (Rgb<u8>, f32) {
     if let [(dome, sample)] = parts {
-        return (dome.shade(base, sample, request, models), sample.coverage);
+        return (optics.shade(base, &dome.optics, sample), sample.coverage);
     }
 
     let mut uncovered = 1.0;
@@ -69,7 +69,7 @@ fn merge(
             thickness: s.thickness + rise * (0.5 + 0.5 * dome.geometry.growth_state.biomass_norm),
             relief: s.relief * (1.0 - rise),
         };
-        let color = dome.shade(base, &surface, request, models);
+        let color = optics.shade(base, &dome.optics, &surface);
         for c in 0..3 {
             rgb[c] += color[c] as f32 * weight;
         }
@@ -107,22 +107,28 @@ pub(super) fn paint(
     request: &SimulationRequest,
     roi: &Roi,
     seeds: &[ColonySeed],
-    models: &ModelBundle,
+    models: &RenderParams,
     time_h: f32,
     mut stats: Option<&mut SurfaceStats>,
 ) -> Vec<crate::ColonyAnnotation> {
     let (w, h) = img.dimensions();
     let temperature = request.temperature.constant_c;
-    let max_radius = models.growth.inferred_rmax(temperature);
+    let max_radius = growth::inferred_rmax(&models.growth, &models.cardinal, temperature);
     let mut annotations = Vec::with_capacity(seeds.len());
     let mut domes = Vec::with_capacity(seeds.len());
     let mut rows = vec![Vec::new(); h as usize];
     for colony in seeds {
         let age_h = (time_h - colony.onset_h).max(0.0);
-        let growth_state =
-            models
-                .growth
-                .eval_state(age_h, temperature, request.phase, colony.temp_opt_offset_c);
+        let growth_state = growth::gompertz_state_v1(
+            &models.growth,
+            &growth::GrowthInput {
+                temperature_c: temperature,
+                phase: request.phase,
+                age_h,
+                temp_cardinal: &models.cardinal,
+                temp_opt_offset_c: colony.temp_opt_offset_c,
+            },
+        );
         let radius_px = growth_state.radius_px;
         if radius_px <= 0.05 {
             continue;
@@ -162,8 +168,13 @@ pub(super) fn paint(
             y,
             extent,
             geometry,
-            kappa: colony.kappa_scale * (1.0 - 0.055 * field),
-            radius_ratio: radius_px / max_radius,
+            optics: models.optics.for_colony(
+                request,
+                colony,
+                growth_state,
+                radius_px / max_radius,
+                field,
+            ),
         });
     }
 
@@ -197,7 +208,7 @@ pub(super) fn paint(
         for x in touched.drain(..) {
             let parts = &mut columns[x as usize];
             let pixel = img.get_pixel_mut(x as u32, y as u32);
-            let (color, coverage) = merge(parts, *pixel, request, models);
+            let (color, coverage) = merge(parts, *pixel, &models.optics);
             *pixel = color;
             if coverage >= 0.5
                 && let Some(s) = stats.as_deref_mut()

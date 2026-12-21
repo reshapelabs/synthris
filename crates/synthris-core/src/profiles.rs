@@ -45,25 +45,31 @@ pub struct PhenotypeProfile {
     pub core_density: f32,
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GrowthKind {
+    #[default]
+    GompertzRadiusV2,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum GrowthModelSpec {
-    GompertzRadiusV2 {
-        mu_max_ref_h: f32,
-        lag_ref_h: f32,
-        n0_log10: f32,
-        nmax_log10: f32,
-        r0_px: f32,
-        rmax_ref_px: f32,
-        #[serde(default = "default_phase_early_scale")]
-        phase_early_scale: f32,
-        #[serde(default = "default_phase_mid_scale")]
-        phase_mid_scale: f32,
-        #[serde(default = "default_phase_late_scale")]
-        phase_late_scale: f32,
-        #[serde(default = "default_rmax_temp_floor")]
-        rmax_temp_floor: f32,
-    },
+pub struct GrowthModelSpec {
+    #[serde(rename = "type")]
+    pub kind: GrowthKind,
+    pub mu_max_ref_h: f32,
+    pub lag_ref_h: f32,
+    pub n0_log10: f32,
+    pub nmax_log10: f32,
+    pub r0_px: f32,
+    pub rmax_ref_px: f32,
+    #[serde(default = "default_phase_early_scale")]
+    pub phase_early_scale: f32,
+    #[serde(default = "default_phase_mid_scale")]
+    pub phase_mid_scale: f32,
+    #[serde(default = "default_phase_late_scale")]
+    pub phase_late_scale: f32,
+    #[serde(default = "default_rmax_temp_floor")]
+    pub rmax_temp_floor: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -73,32 +79,39 @@ pub struct LognormalDelaySpec {
     pub max_h: f32,
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeedingKind {
+    #[default]
+    PoissonDiscDelayV1,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum SeedingModelSpec {
-    PoissonDiscDelayV1 {
-        #[serde(default = "default_min_dist_factor")]
-        min_dist_factor: f32,
-        #[serde(default = "default_min_dist_floor_px")]
-        min_dist_floor_px: f32,
-        #[serde(default = "default_attempts_per_colony")]
-        attempts_per_colony: u32,
-        onset: LognormalDelaySpec,
-        #[serde(default = "default_kappa_jitter_low")]
-        kappa_jitter_low: f32,
-        #[serde(default = "default_kappa_jitter_high")]
-        kappa_jitter_high: f32,
-        #[serde(default = "default_opacity_scale_translucent")]
-        opacity_scale_translucent: f32,
-        #[serde(default = "default_opacity_scale_standard")]
-        opacity_scale_standard: f32,
-        #[serde(default = "default_opacity_scale_dense")]
-        opacity_scale_dense: f32,
-        #[serde(default = "default_morphology_jitter")]
-        morphology_jitter: f32,
-        #[serde(default = "default_temp_opt_jitter_sigma_c")]
-        temp_opt_jitter_sigma_c: f32,
-    },
+pub struct SeedingModelSpec {
+    #[serde(rename = "type")]
+    pub kind: SeedingKind,
+    #[serde(default = "default_min_dist_factor")]
+    pub min_dist_factor: f32,
+    #[serde(default = "default_min_dist_floor_px")]
+    pub min_dist_floor_px: f32,
+    #[serde(default = "default_attempts_per_colony")]
+    pub attempts_per_colony: u32,
+    pub onset: LognormalDelaySpec,
+    #[serde(default = "default_kappa_jitter_low")]
+    pub kappa_jitter_low: f32,
+    #[serde(default = "default_kappa_jitter_high")]
+    pub kappa_jitter_high: f32,
+    /// Legacy profile keys consumed only by the optics code.
+    #[serde(default = "default_opacity_scale_translucent")]
+    pub opacity_scale_translucent: f32,
+    #[serde(default = "default_opacity_scale_standard")]
+    pub opacity_scale_standard: f32,
+    #[serde(default = "default_opacity_scale_dense")]
+    pub opacity_scale_dense: f32,
+    #[serde(default = "default_morphology_jitter")]
+    pub morphology_jitter: f32,
+    #[serde(default = "default_temp_opt_jitter_sigma_c")]
+    pub temp_opt_jitter_sigma_c: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -172,15 +185,21 @@ pub struct OpacityScaleParams {
     pub dense: f32,
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OpticsKind {
+    #[default]
+    AttenuationBlendV2,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum OpticsModelSpec {
-    AttenuationBlendV2 {
-        backlit: BacklitOpticsParams,
-        frontlit: FrontlitOpticsParams,
-        look: LookScaleParams,
-        opacity: OpacityScaleParams,
-    },
+pub struct OpticsModelSpec {
+    #[serde(rename = "type")]
+    pub kind: OpticsKind,
+    pub backlit: BacklitOpticsParams,
+    pub frontlit: FrontlitOpticsParams,
+    pub look: LookScaleParams,
+    pub opacity: OpacityScaleParams,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -301,7 +320,6 @@ impl ProfileDb {
     pub fn illumination(&self, id: &str) -> Option<&IlluminationProfile> {
         self.illuminations.get(id)
     }
-
 }
 
 fn validate_organism(organism: &OrganismProfile) -> Result<()> {
@@ -341,81 +359,59 @@ fn validate_organism(organism: &OrganismProfile) -> Result<()> {
         }
     }
 
-    match &organism.growth_model {
-        GrowthModelSpec::GompertzRadiusV2 {
-            mu_max_ref_h,
-            lag_ref_h,
-            nmax_log10,
-            r0_px,
-            rmax_ref_px,
-            ..
-        } => {
-            if *mu_max_ref_h <= 0.0 {
-                bail!(
-                    "organism '{}' growth_model.mu_max_ref_h must be > 0",
-                    organism.id
-                );
-            }
-            if *lag_ref_h < 0.0 {
-                bail!(
-                    "organism '{}' growth_model.lag_ref_h must be >= 0",
-                    organism.id
-                );
-            }
-            if *nmax_log10 <= 0.0 {
-                bail!(
-                    "organism '{}' growth_model.nmax_log10 must be > 0",
-                    organism.id
-                );
-            }
-            if *r0_px <= 0.0 || *rmax_ref_px <= *r0_px {
-                bail!(
-                    "organism '{}' growth_model requires rmax_ref_px > r0_px > 0",
-                    organism.id
-                );
-            }
-        }
+    let params = &organism.growth_model;
+    if params.mu_max_ref_h <= 0.0 {
+        bail!(
+            "organism '{}' growth_model.mu_max_ref_h must be > 0",
+            organism.id
+        );
+    }
+    if params.lag_ref_h < 0.0 {
+        bail!(
+            "organism '{}' growth_model.lag_ref_h must be >= 0",
+            organism.id
+        );
+    }
+    if params.nmax_log10 <= 0.0 {
+        bail!(
+            "organism '{}' growth_model.nmax_log10 must be > 0",
+            organism.id
+        );
+    }
+    if params.r0_px <= 0.0 || params.rmax_ref_px <= params.r0_px {
+        bail!(
+            "organism '{}' growth_model requires rmax_ref_px > r0_px > 0",
+            organism.id
+        );
     }
 
-    match &organism.seeding_model {
-        SeedingModelSpec::PoissonDiscDelayV1 {
-            min_dist_factor,
-            min_dist_floor_px,
-            attempts_per_colony,
-            onset,
-            kappa_jitter_low,
-            kappa_jitter_high,
-            temp_opt_jitter_sigma_c,
-            ..
-        } => {
-            if *min_dist_factor <= 0.0 || *min_dist_floor_px < 0.0 {
-                bail!(
-                    "organism '{}' has invalid seeding min distance params",
-                    organism.id
-                );
-            }
-            if *attempts_per_colony == 0 {
-                bail!("organism '{}' attempts_per_colony must be > 0", organism.id);
-            }
-            if onset.mean_min <= 0.0 || onset.sigma <= 0.0 || onset.max_h < 0.0 {
-                bail!(
-                    "organism '{}' has invalid seeding onset params",
-                    organism.id
-                );
-            }
-            if *kappa_jitter_high < *kappa_jitter_low {
-                bail!(
-                    "organism '{}' has kappa_jitter_high < kappa_jitter_low",
-                    organism.id
-                );
-            }
-            if *temp_opt_jitter_sigma_c < 0.0 {
-                bail!(
-                    "organism '{}' temp_opt_jitter_sigma_c must be >= 0",
-                    organism.id
-                );
-            }
-        }
+    let params = &organism.seeding_model;
+    if params.min_dist_factor <= 0.0 || params.min_dist_floor_px < 0.0 {
+        bail!(
+            "organism '{}' has invalid seeding min distance params",
+            organism.id
+        );
+    }
+    if params.attempts_per_colony == 0 {
+        bail!("organism '{}' attempts_per_colony must be > 0", organism.id);
+    }
+    if params.onset.mean_min <= 0.0 || params.onset.sigma <= 0.0 || params.onset.max_h < 0.0 {
+        bail!(
+            "organism '{}' has invalid seeding onset params",
+            organism.id
+        );
+    }
+    if params.kappa_jitter_high < params.kappa_jitter_low {
+        bail!(
+            "organism '{}' has kappa_jitter_high < kappa_jitter_low",
+            organism.id
+        );
+    }
+    if params.temp_opt_jitter_sigma_c < 0.0 {
+        bail!(
+            "organism '{}' temp_opt_jitter_sigma_c must be >= 0",
+            organism.id
+        );
     }
 
     Ok(())
@@ -648,125 +644,31 @@ fn default_phenotypes() -> Vec<PhenotypeProfile> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        BacklitOpticsParams, FrontlitOpticsParams, GeometryModelSpec, GrowthModelSpec,
-        IlluminationProfile, LognormalDelaySpec, LookScaleParams, OpacityScaleParams,
-        OpticalMaterialProfile, OpticsModelSpec, OrganismProfile, PhenotypeKind, PhenotypeProfile,
-        ProfileDb, SeedingModelSpec, TemperatureCardinalProfile,
-    };
-    use crate::request::IlluminationMode;
-
-    fn test_optics_model() -> OpticsModelSpec {
-        OpticsModelSpec::AttenuationBlendV2 {
-            backlit: BacklitOpticsParams {
-                min_absorbance: 0.2,
-                attenuation_edge_base: 0.5,
-                attenuation_edge_gain: 0.5,
-                tint_strength: 0.25,
-                translucency_min: 0.2,
-                translucency_max: 1.2,
-            },
-            frontlit: FrontlitOpticsParams {
-                min_contrast: 0.2,
-                target_edge_base: 0.7,
-                target_edge_gain: 0.3,
-                blend_alpha: 0.68,
-            },
-            look: LookScaleParams {
-                clean: 0.9,
-                realistic: 1.0,
-                gritty: 1.15,
-            },
-            opacity: OpacityScaleParams {
-                translucent: 0.8,
-                standard: 1.0,
-                dense: 1.3,
-            },
-        }
-    }
-
-    fn minimal_db() -> ProfileDb {
-        let mut db = ProfileDb::default();
-        db.organisms.insert(
-            "morrow".into(),
-            OrganismProfile {
-                id: "morrow".into(),
-                temperature_cardinal: TemperatureCardinalProfile {
-                    t_min_c: 2.0,
-                    t_opt_c: 30.0,
-                    t_max_c: 45.0,
-                    alpha: 1.2,
-                    beta: 1.5,
-                },
-                optical_material: OpticalMaterialProfile {
-                    kappa_ref: 1.2,
-                    thickness_exp: 1.4,
-                    translucency: 0.9,
-                    pigment_rgb: [212, 190, 145],
-                    pigment_strength: 0.35,
-                },
-                growth_model: GrowthModelSpec::GompertzRadiusV2 {
-                    mu_max_ref_h: 0.8,
-                    lag_ref_h: 2.0,
-                    n0_log10: 1.0,
-                    nmax_log10: 8.0,
-                    r0_px: 2.0,
-                    rmax_ref_px: 30.0,
-                    phase_early_scale: 0.8,
-                    phase_mid_scale: 1.0,
-                    phase_late_scale: 1.25,
-                    rmax_temp_floor: 0.6,
-                },
-                seeding_model: SeedingModelSpec::PoissonDiscDelayV1 {
-                    min_dist_factor: 0.9,
-                    min_dist_floor_px: 8.0,
-                    attempts_per_colony: 300,
-                    onset: LognormalDelaySpec {
-                        mean_min: 20.0,
-                        sigma: 0.5,
-                        max_h: 2.0,
-                    },
-                    kappa_jitter_low: 0.9,
-                    kappa_jitter_high: 1.1,
-                    opacity_scale_translucent: 0.8,
-                    opacity_scale_standard: 1.0,
-                    opacity_scale_dense: 1.3,
-                    morphology_jitter: 0.2,
-                    temp_opt_jitter_sigma_c: 0.0,
-                },
-                geometry_model: GeometryModelSpec::RadialDomeV2 {
-                    edge_hardness: 1.0,
-                    thickness_power: 1.0,
-                },
-                phenotypes: vec![PhenotypeProfile {
-                    id: PhenotypeKind::SmoothRound,
-                    weight: 1.0,
-                    edge_roughness: 0.1,
-                    spread_bias: 1.0,
-                    core_density: 1.0,
-                }],
-            },
-        );
-        db.illuminations.insert(
-            "backlit".into(),
-            IlluminationProfile {
-                id: "backlit".into(),
-                mode: IlluminationMode::Backlit,
-                background_rgb: [170, 165, 160],
-                colony_rgb: [120, 110, 105],
-                backlit_absorbance: 1.8,
-                frontlit_contrast: 1.0,
-                optics_model: test_optics_model(),
-            },
-        );
-        db
-    }
+    use super::ProfileDb;
 
     #[test]
-    fn minimal_db_contains_expected_profiles() {
-        let db = minimal_db();
-        assert!(db.organism("morrow").is_some());
-        assert!(db.illumination("backlit").is_some());
+    fn model_tags_round_trip_and_reject_unknown_versions() {
+        let db = ProfileDb::builtin().unwrap();
+        let profile = db.organism("morrow").unwrap();
+        let raw = toml::to_string(profile).unwrap();
+        toml::from_str::<super::OrganismProfile>(&raw).unwrap();
+        for tag in [
+            "gompertz_radius_v2",
+            "poisson_disc_delay_v1",
+            "anisotropic_blob_v1",
+        ] {
+            assert!(
+                toml::from_str::<super::OrganismProfile>(&raw.replace(tag, "unknown")).is_err()
+            );
+        }
+        let raw = toml::to_string(db.illumination("frontlit").unwrap()).unwrap();
+        toml::from_str::<super::IlluminationProfile>(&raw).unwrap();
+        assert!(
+            toml::from_str::<super::IlluminationProfile>(
+                &raw.replace("attenuation_blend_v2", "unknown")
+            )
+            .is_err()
+        );
     }
 
     #[test]

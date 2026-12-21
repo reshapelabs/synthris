@@ -1,7 +1,6 @@
 mod background;
 mod codec;
 mod growth;
-mod models;
 mod optics;
 mod rng;
 mod seeding;
@@ -25,9 +24,9 @@ use crate::request::{
 use crate::roi::Roi;
 use background::render_background;
 use codec::encode_jpeg;
-use models::{GrowthModel, ModelBundle, SeedingModel, build_model_bundle};
 use rng::Lcg;
 use seeding::{ColonySeed, SeedingInput, resolve_cfu_count};
+use surface::{RenderParams, SurfaceStats};
 use timeline::build_elapsed_timeline;
 
 #[derive(Debug, Clone)]
@@ -63,11 +62,10 @@ pub struct FrameIterator {
     elapsed: Vec<u64>,
     next_index: usize,
     roi: Roi,
-    models: ModelBundle,
+    models: RenderParams,
     colony_seeds: Vec<ColonySeed>,
     background_template: RgbImage,
     frame_img: RgbImage,
-    jpeg_capacity_estimate: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -89,16 +87,8 @@ pub struct GrowthTraceSample {
 }
 
 pub struct GrowthTraceIterator {
-    request: SimulationRequest,
-    elapsed: Vec<u64>,
-    next_index: usize,
-    models: ModelBundle,
-    background_template: RgbImage,
-    frame_img: RgbImage,
-    roi: Roi,
+    frames: FrameIterator,
     roi_pixels: u32,
-    colony_seeds: Vec<ColonySeed>,
-    seeded_colonies: u32,
 }
 
 pub struct RawFrame<'a> {
@@ -150,10 +140,7 @@ impl FrameIterator {
     }
 
     pub fn next_raw(&mut self) -> Option<Result<RawFrame<'_>>> {
-        let (elapsed_seconds, paint_elapsed, _annotations) = match self.render_next()? {
-            Ok(v) => v,
-            Err(err) => return Some(Err(err)),
-        };
+        let (elapsed_seconds, paint_elapsed, _annotations) = self.render_next(None)?;
 
         debug!(
             elapsed_seconds,
@@ -169,7 +156,10 @@ impl FrameIterator {
         }))
     }
 
-    fn render_next(&mut self) -> Option<Result<(u64, Duration, Vec<ColonyAnnotation>)>> {
+    fn render_next(
+        &mut self,
+        stats: Option<&mut SurfaceStats>,
+    ) -> Option<(u64, Duration, Vec<ColonyAnnotation>)> {
         let elapsed_seconds = *self.elapsed.get(self.next_index)?;
         self.next_index += 1;
 
@@ -188,7 +178,7 @@ impl FrameIterator {
             &self.colony_seeds,
             &self.models,
             t_h,
-            None,
+            stats,
         );
         if self.request.show_colony_ids {
             for (idx, colony) in annotations.iter().enumerate() {
@@ -196,7 +186,7 @@ impl FrameIterator {
             }
         }
 
-        Some(Ok((elapsed_seconds, paint_start.elapsed(), annotations)))
+        Some((elapsed_seconds, paint_start.elapsed(), annotations))
     }
 }
 
@@ -204,21 +194,14 @@ impl Iterator for FrameIterator {
     type Item = Result<GeneratedFrame>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let (elapsed_seconds, paint_elapsed, annotations) = match self.render_next()? {
-            Ok(v) => v,
-            Err(err) => return Some(Err(err)),
-        };
+        let (elapsed_seconds, paint_elapsed, annotations) = self.render_next(None)?;
 
         let encode_start = Instant::now();
-        let mut bytes = match encode_jpeg(&self.frame_img, JPEG_QUALITY_FAST_BALANCED) {
+        let bytes = match encode_jpeg(&self.frame_img, JPEG_QUALITY_FAST_BALANCED) {
             Ok(v) => v,
             Err(err) => return Some(Err(err)),
         };
-        if bytes.capacity() < self.jpeg_capacity_estimate {
-            bytes.reserve(self.jpeg_capacity_estimate - bytes.capacity());
-        }
         let encode_elapsed = encode_start.elapsed();
-        self.jpeg_capacity_estimate = bytes.len().saturating_mul(11) / 10;
         debug!(
             elapsed_seconds,
             paint_ms = paint_elapsed.as_millis(),
@@ -238,20 +221,14 @@ impl Iterator for GrowthTraceIterator {
     type Item = GrowthTraceSample;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let elapsed_seconds = *self.elapsed.get(self.next_index)?;
-        self.next_index += 1;
-        let t_h = (self.request.time.start_after_seconds + elapsed_seconds) as f32 / 3600.0;
+        let mut stats = SurfaceStats::default();
+        let (elapsed_seconds, _, annotations) = self.frames.render_next(Some(&mut stats))?;
         Some(trace_metrics::compute_trace_sample(
-            &self.request,
             elapsed_seconds,
-            t_h,
-            self.seeded_colonies,
+            self.frames.colony_seeds.len() as u32,
             self.roi_pixels,
-            &self.roi,
-            &self.colony_seeds,
-            &self.models,
-            &self.background_template,
-            &mut self.frame_img,
+            annotations,
+            stats,
         ))
     }
 }
@@ -268,35 +245,51 @@ impl Engine {
         illumination: &IlluminationProfile,
         background: &SimulationBackground,
     ) -> Result<FrameIterator> {
-        self.validate_request(request)?;
-        let models = build_model_bundle(organism, illumination, request.render_scale)?;
-        let shared = self.prepare_iteration_state(
-            request,
-            organism,
-            models.growth.as_ref(),
-            models.seeding.as_ref(),
-            background,
-        )?;
+        if request.time.step_seconds == 0 {
+            bail!("step_seconds must be > 0");
+        }
+        let width = request.width.max(64);
+        let height = request.height.max(64);
+        let scale = request.render_scale.clamp(0.05, 4.0);
+        let models = RenderParams::new(organism, illumination, scale);
         let (background_template, roi) =
-            render_background(shared.width, shared.height, background, illumination)?;
-        let frame_img = background_template.clone();
-        let jpeg_capacity_estimate =
-            (shared.width as usize * shared.height as usize / 4).max(16 * 1024);
+            render_background(width, height, background, illumination)?;
+        let cfu_count = resolve_cfu_count(&request.cfu, request.seed);
+        let mut rng = Lcg::new(request.seed);
+        let inferred_rmax = growth::inferred_rmax(
+            &models.growth,
+            &models.cardinal,
+            request.temperature.constant_c,
+        )
+        .max(8.0) as u32;
+        let layout = spiral::Layout::new(request.plating, &roi, width, height)?;
+        let seeding_input = SeedingInput {
+            layout: layout.as_ref(),
+            clustered: request.plating == crate::PlatingMode::Clustered,
+            roi: &roi,
+            count: cfu_count,
+            max_radius_px: self.config.max_colony_radius_px.min(inferred_rmax),
+            phenotypes: &organism.phenotypes,
+        };
+        let mut seeding = organism.seeding_model.clone();
+        seeding.min_dist_floor_px = (seeding.min_dist_floor_px * scale).max(1.0);
+        let colony_seeds = seeding::poisson_disc_with_delay(&seeding, &seeding_input, &mut rng);
+        let elapsed =
+            build_elapsed_timeline(request.time.duration_seconds, request.time.step_seconds);
 
         Ok(FrameIterator {
             request: request.clone(),
-            cfu_count: shared.cfu_count,
-            spiral_geometry: shared.spiral_geometry,
-            width: shared.width,
-            height: shared.height,
-            elapsed: shared.elapsed,
+            cfu_count,
+            spiral_geometry: layout.map(|l| l.geometry),
+            width,
+            height,
+            elapsed,
             next_index: 0,
             roi,
             models,
-            colony_seeds: shared.colony_seeds,
+            colony_seeds,
+            frame_img: background_template.clone(),
             background_template,
-            frame_img,
-            jpeg_capacity_estimate,
         })
     }
 
@@ -307,31 +300,9 @@ impl Engine {
         illumination: &IlluminationProfile,
         background: &SimulationBackground,
     ) -> Result<GrowthTraceIterator> {
-        self.validate_request(request)?;
-        let models = build_model_bundle(organism, illumination, request.render_scale)?;
-        let shared = self.prepare_iteration_state(
-            request,
-            organism,
-            models.growth.as_ref(),
-            models.seeding.as_ref(),
-            background,
-        )?;
-        let (background_template, roi) =
-            render_background(shared.width, shared.height, background, illumination)?;
-        let frame_img = background_template.clone();
-        let roi_pixels = count_roi_pixels(shared.width, shared.height, &roi);
-        Ok(GrowthTraceIterator {
-            request: request.clone(),
-            elapsed: shared.elapsed,
-            next_index: 0,
-            models,
-            background_template,
-            frame_img,
-            roi,
-            roi_pixels,
-            seeded_colonies: shared.colony_seeds.len() as u32,
-            colony_seeds: shared.colony_seeds,
-        })
+        let frames = self.frame_iter(request, organism, illumination, background)?;
+        let roi_pixels = count_roi_pixels(frames.width, frames.height, &frames.roi);
+        Ok(GrowthTraceIterator { frames, roi_pixels })
     }
 
     pub fn render_single_frame(
@@ -355,63 +326,6 @@ impl Engine {
             .transpose()?
             .ok_or_else(|| anyhow::anyhow!("engine produced no frame"))
     }
-
-    fn validate_request(&self, request: &SimulationRequest) -> Result<()> {
-        if request.time.step_seconds == 0 {
-            bail!("step_seconds must be > 0");
-        }
-        Ok(())
-    }
-
-    fn prepare_iteration_state(
-        &self,
-        request: &SimulationRequest,
-        organism: &OrganismProfile,
-        growth_model: &dyn GrowthModel,
-        seeding_model: &dyn SeedingModel,
-        background: &SimulationBackground,
-    ) -> Result<IterationState> {
-        let width = request.width.max(64);
-        let height = request.height.max(64);
-        let roi = background.growth_area_for_canvas(width, height);
-
-        let cfu_count = resolve_cfu_count(&request.cfu, request.seed);
-        let mut rng = Lcg::new(request.seed);
-        let inferred_rmax = growth_model
-            .inferred_rmax(request.temperature.constant_c)
-            .max(8.0) as u32;
-        let layout = spiral::Layout::new(request.plating, &roi, width, height)?;
-        let seeding_input = SeedingInput {
-            layout: layout.as_ref(),
-            clustered: request.plating == crate::PlatingMode::Clustered,
-            roi: &roi,
-            count: cfu_count,
-            max_radius_px: self.config.max_colony_radius_px.min(inferred_rmax),
-            opacity_class: request.opacity_class,
-            organism,
-        };
-        let colony_seeds = seeding_model.seed(&seeding_input, &mut rng);
-        let elapsed =
-            build_elapsed_timeline(request.time.duration_seconds, request.time.step_seconds);
-
-        Ok(IterationState {
-            width,
-            height,
-            elapsed,
-            cfu_count,
-            spiral_geometry: layout.map(|l| l.geometry),
-            colony_seeds,
-        })
-    }
-}
-
-struct IterationState {
-    width: u32,
-    height: u32,
-    elapsed: Vec<u64>,
-    cfu_count: u32,
-    spiral_geometry: Option<SpiralGeometry>,
-    colony_seeds: Vec<ColonySeed>,
 }
 
 fn percentile_sorted(values: &[f32], percentile: f32) -> f32 {
@@ -475,7 +389,8 @@ mod tests {
     use crate::roi::Roi;
 
     fn test_optics_model() -> OpticsModelSpec {
-        OpticsModelSpec::AttenuationBlendV2 {
+        OpticsModelSpec {
+            kind: Default::default(),
             backlit: BacklitOpticsParams {
                 min_absorbance: 0.2,
                 attenuation_edge_base: 0.5,
@@ -520,7 +435,8 @@ mod tests {
                 pigment_rgb: [212, 190, 145],
                 pigment_strength: 0.35,
             },
-            growth_model: GrowthModelSpec::GompertzRadiusV2 {
+            growth_model: GrowthModelSpec {
+                kind: Default::default(),
                 mu_max_ref_h: 0.8,
                 lag_ref_h: 3.0,
                 n0_log10: 1.0,
@@ -532,7 +448,8 @@ mod tests {
                 phase_late_scale: 1.25,
                 rmax_temp_floor: 0.6,
             },
-            seeding_model: SeedingModelSpec::PoissonDiscDelayV1 {
+            seeding_model: SeedingModelSpec {
+                kind: Default::default(),
                 min_dist_factor: 0.9,
                 min_dist_floor_px: 8.0,
                 attempts_per_colony: 600,
@@ -739,10 +656,7 @@ mod tests {
         assert_eq!(req.plating, crate::PlatingMode::Uniform);
         let engine = Engine::new(EngineConfig::default());
         let mut organism = test_organism();
-        let SeedingModelSpec::PoissonDiscDelayV1 {
-            min_dist_floor_px, ..
-        } = &mut organism.seeding_model;
-        *min_dist_floor_px = 500.;
+        organism.seeding_model.min_dist_floor_px = 500.;
         let illum = test_illumination(IlluminationMode::Backlit);
         let bg = SimulationBackground::Blankfield;
         let manifest = engine
@@ -771,6 +685,39 @@ mod tests {
     }
 
     #[test]
+    fn opacity_changes_the_image_without_changing_the_seeds() {
+        let engine = Engine::new(EngineConfig::default());
+        let background = test_plate_background();
+        let mut organism = test_organism();
+        organism.seeding_model.opacity_scale_dense = 1.17;
+        let mut request = test_request(BackgroundMode::PlateImage);
+        request.time.start_after_seconds = 180 * 3600;
+        for mode in [IlluminationMode::Frontlit, IlluminationMode::Backlit] {
+            let illumination = test_illumination(mode);
+            let render = |opacity_class| {
+                let req = SimulationRequest {
+                    opacity_class,
+                    ..request.clone()
+                };
+                let mut iter = engine
+                    .frame_iter(&req, &organism, &illumination, &background)
+                    .unwrap();
+                let seeds = iter.colony_seeds.clone();
+                let pixels = iter.next_raw().unwrap().unwrap().rgb_bytes.to_vec();
+                (seeds, pixels)
+            };
+            let (standard, a) = render(OpacityClass::Standard);
+            let (dense, b) = render(OpacityClass::Dense);
+            assert!(!standard.is_empty());
+            assert_eq!(standard.len(), dense.len());
+            for (s, d) in standard.iter().zip(dense) {
+                assert_eq!((s.x, s.y, s.kappa_jitter), (d.x, d.y, d.kappa_jitter));
+            }
+            assert!(a != b);
+        }
+    }
+
+    #[test]
     fn coverage_blends_the_complete_colony_in_both_lighting_modes() {
         let growth = super::growth::GrowthState {
             radius_px: 20.0,
@@ -779,27 +726,25 @@ mod tests {
             roughness_norm: 0.5,
         };
         for mode in [IlluminationMode::Frontlit, IlluminationMode::Backlit] {
-            let models =
-                super::build_model_bundle(&test_organism(), &test_illumination(mode), 1.0).unwrap();
+            let models = super::RenderParams::new(&test_organism(), &test_illumination(mode), 1.0);
             let shade = |coverage| {
-                let mut pixel = image::Rgb([220, 210, 200]);
+                let optics = models.optics.for_colony(
+                    &test_request(BackgroundMode::Blankfield),
+                    &smooth_seed(0, 0),
+                    growth,
+                    1.0,
+                    0.0,
+                );
                 let shape = super::shape::GeometrySample {
                     coverage,
                     edge_weight: 0.6,
                     thickness: 0.7,
                     relief: 0.1,
                 };
-                models.optics.shade(
-                    &mut pixel,
-                    &shape,
-                    growth,
-                    PhenotypeKind::SmoothRound,
-                    OpacityClass::Standard,
-                    LookPreset::Realistic,
-                    1.0,
-                    1.0,
-                );
-                pixel.0
+                models
+                    .optics
+                    .shade(image::Rgb([220, 210, 200]), &optics, &shape)
+                    .0
             };
             let background = shade(0.0);
             let half = shade(0.5);
@@ -815,12 +760,11 @@ mod tests {
     #[test]
     fn stretched_colony_keeps_its_soft_edge_beyond_the_nominal_radius() {
         use super::shape::{ColonyMorphology, GeometryInput};
-        let models = super::build_model_bundle(
+        let models = super::RenderParams::new(
             &test_organism(),
             &test_illumination(IlluminationMode::Frontlit),
             1.0,
-        )
-        .unwrap();
+        );
         let mut input = GeometryInput {
             light: [0.0, 0.0],
             field: 0.0,
@@ -859,7 +803,7 @@ mod tests {
             x,
             y,
             onset_h: 0.0,
-            kappa_scale: 1.0,
+            kappa_jitter: 1.0,
             temp_opt_offset_c: 0.0,
             morphology: super::shape::ColonyMorphology {
                 angle_rad: 0.0,
@@ -883,12 +827,11 @@ mod tests {
             radius: 120,
         };
         for (id, agar) in [("frontlit", [106, 115, 103]), ("backlit", [213, 215, 208])] {
-            let models = super::build_model_bundle(
+            let models = super::RenderParams::new(
                 db.organism("morrow").unwrap(),
                 db.illumination(id).unwrap(),
                 1.0,
-            )
-            .unwrap();
+            );
             let render = |xs: &[i32]| {
                 let seeds: Vec<_> = xs.iter().map(|&x| smooth_seed(x, 128)).collect();
                 let mut img = RgbImage::from_pixel(256, 256, image::Rgb(agar));
@@ -934,12 +877,11 @@ mod tests {
             radius: 500,
         };
         let db = crate::ProfileDb::builtin().unwrap();
-        let models = super::build_model_bundle(
+        let models = super::RenderParams::new(
             db.organism("morrow").unwrap(),
             db.illumination("frontlit").unwrap(),
             1.0,
-        )
-        .unwrap();
+        );
         let render = |request: &SimulationRequest| {
             let seeds = [512, 932].map(|x| smooth_seed(x, 512));
             let mut img = RgbImage::from_pixel(1024, 1024, image::Rgb([106, 115, 103]));

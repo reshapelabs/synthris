@@ -1,7 +1,7 @@
 use std::f32::consts::TAU;
 
-use crate::profiles::{LognormalDelaySpec, OrganismProfile, PhenotypeProfile};
-use crate::request::{CfuSpec, OpacityClass};
+use crate::profiles::{LognormalDelaySpec, PhenotypeProfile, SeedingModelSpec};
+use crate::request::CfuSpec;
 use crate::roi::Roi;
 
 use super::rng::Lcg;
@@ -12,24 +12,9 @@ pub struct ColonySeed {
     pub x: i32,
     pub y: i32,
     pub onset_h: f32,
-    pub kappa_scale: f32,
+    pub kappa_jitter: f32,
     pub temp_opt_offset_c: f32,
     pub morphology: ColonyMorphology,
-}
-
-#[derive(Debug, Clone)]
-pub struct PoissonDiscDelayV1Params {
-    pub min_dist_factor: f32,
-    pub min_dist_floor_px: f32,
-    pub attempts_per_colony: u32,
-    pub onset: LognormalDelaySpec,
-    pub kappa_jitter_low: f32,
-    pub kappa_jitter_high: f32,
-    pub opacity_scale_translucent: f32,
-    pub opacity_scale_standard: f32,
-    pub opacity_scale_dense: f32,
-    pub morphology_jitter: f32,
-    pub temp_opt_jitter_sigma_c: f32,
 }
 
 #[derive(Debug)]
@@ -39,8 +24,7 @@ pub struct SeedingInput<'a> {
     pub count: u32,
     pub clustered: bool,
     pub max_radius_px: u32,
-    pub opacity_class: OpacityClass,
-    pub organism: &'a OrganismProfile,
+    pub phenotypes: &'a [PhenotypeProfile],
 }
 
 pub fn resolve_cfu_count(cfu: &CfuSpec, seed: u64) -> u32 {
@@ -56,7 +40,7 @@ pub fn resolve_cfu_count(cfu: &CfuSpec, seed: u64) -> u32 {
 }
 
 pub fn poisson_disc_with_delay(
-    params: &PoissonDiscDelayV1Params,
+    params: &SeedingModelSpec,
     input: &SeedingInput<'_>,
     rng: &mut Lcg,
 ) -> Vec<ColonySeed> {
@@ -122,24 +106,18 @@ pub fn poisson_disc_with_delay(
         };
 
         let delay_h = sample_lognormal_delay_h(rng, &params.onset);
-        let opacity_multiplier = match input.opacity_class {
-            OpacityClass::Translucent => params.opacity_scale_translucent,
-            OpacityClass::Standard => params.opacity_scale_standard,
-            OpacityClass::Dense => params.opacity_scale_dense,
-        };
-
         let jitter_low = params.kappa_jitter_low.min(params.kappa_jitter_high);
         let jitter_high = params.kappa_jitter_low.max(params.kappa_jitter_high);
         let jitter_fraction = rng.next_f32();
         let jitter = jitter_low + (jitter_high - jitter_low) * jitter_fraction;
 
-        let phenotype = sample_phenotype(&input.organism.phenotypes, rng);
+        let phenotype = sample_phenotype(input.phenotypes, rng);
 
         out.push(ColonySeed {
             x,
             y,
             onset_h: delay_h,
-            kappa_scale: opacity_multiplier * jitter,
+            kappa_jitter: jitter,
             temp_opt_offset_c: sample_temperature_opt_offset_c(rng, params.temp_opt_jitter_sigma_c),
             morphology: ColonyMorphology {
                 angle_rad: rng.next_f32() * TAU,

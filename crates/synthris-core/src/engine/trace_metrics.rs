@@ -1,36 +1,13 @@
-use image::RgbImage;
-
-use super::models::ModelBundle;
-use super::seeding::ColonySeed;
-use super::{GrowthTraceSample, SimulationRequest, percentile_sorted, surface};
-use crate::roi::Roi;
+use super::{GrowthTraceSample, percentile_sorted, surface::SurfaceStats};
+use crate::ColonyAnnotation;
 
 pub(super) fn compute_trace_sample(
-    request: &SimulationRequest,
     elapsed_seconds: u64,
-    t_h: f32,
     seeded_colonies: u32,
     roi_pixels: u32,
-    roi: &Roi,
-    colony_seeds: &[ColonySeed],
-    models: &ModelBundle,
-    background_template: &RgbImage,
-    frame_img: &mut RgbImage,
+    annotations: Vec<ColonyAnnotation>,
+    stats: SurfaceStats,
 ) -> GrowthTraceSample {
-    frame_img
-        .as_mut()
-        .copy_from_slice(background_template.as_raw());
-
-    let mut stats = surface::SurfaceStats::default();
-    let annotations = surface::paint(
-        frame_img,
-        request,
-        roi,
-        colony_seeds,
-        models,
-        t_h,
-        Some(&mut stats),
-    );
     let mut radii: Vec<_> = annotations.into_iter().map(|a| a.radius_px).collect();
     let occupied_pixels = stats.occupied;
     radii.sort_by(f32::total_cmp);

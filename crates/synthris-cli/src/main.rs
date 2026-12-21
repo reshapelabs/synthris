@@ -1,4 +1,5 @@
-use std::io::{self, Write};
+use std::fs;
+use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -7,11 +8,10 @@ use clap::{Parser, Subcommand, ValueEnum};
 use pprof::{ProfilerGuard, protos::Message};
 use synthris_core::{
     BackgroundMode, CfuSpec, Engine, EngineConfig, IlluminationProfile, LookPreset, OpacityClass,
-    OrganismProfile, PhasePreset, PlateBaseline, PlatingMode, ProfileDb, ProfileDbConfig,
-    SimulationBackground, SimulationRequest, TemperatureSpec, TimeSpec,
+    OrganismProfile, PhasePreset, PlatingMode, ProfileDb, ProfileDbConfig, SimulationBackground,
+    SimulationRequest, TemperatureSpec, TimeSpec,
 };
 use synthris_plate_assets::{BUILTIN_PLATE_BASELINES, PlateType, builtin_plate_baseline_by_id};
-use tokio::fs;
 use tracing::info;
 use tracing_subscriber::EnvFilter;
 mod video;
@@ -34,99 +34,16 @@ enum Command {
         output_format: OutputFormatArg,
         #[arg(long, default_value_t = 12)]
         fps: u32,
-        #[arg(short = 'g', long)]
-        organism: Option<String>,
-        #[arg(short = 'c', long)]
-        cfu: Option<String>,
         #[command(flatten)]
-        placement: PlacementArgs,
-        #[arg(short = 'i', long)]
-        illumination: Option<String>,
-        #[arg(short = 'p', long)]
-        plate_profile: Option<String>,
-        #[arg(
-            short = 'b',
-            long = "background-mode",
-            visible_alias = "bg",
-            value_enum
-        )]
-        background_mode: Option<BackgroundModeArg>,
-        #[arg(short = 'd', long)]
-        duration: String,
-        #[arg(short = 's', long)]
-        step: String,
-        #[arg(long = "start-after", default_value = "0s")]
-        start_after: String,
-        #[arg(short = 't', long, default_value_t = 30.0)]
-        temperature_c: f32,
-        #[arg(long, value_enum)]
-        phase: Option<PhaseArg>,
-        #[arg(long, value_enum)]
-        look: Option<LookArg>,
-        #[arg(long, value_enum)]
-        opacity_class: Option<OpacityClassArg>,
-        #[arg(short = 'S', long, default_value_t = 42)]
-        seed: u64,
-        #[arg(short = 'w', long)]
-        width: Option<u32>,
-        #[arg(short = 'H', long)]
-        height: Option<u32>,
-        #[arg(long, default_value_t = 1.0)]
-        render_scale: f32,
-        #[arg(
-            short = 'I',
-            long = "show-colony-ids",
-            visible_alias = "ids",
-            default_value_t = false
-        )]
+        simulation: SimulationArgs,
+        #[arg(short = 'I', long = "show-colony-ids", visible_alias = "ids")]
         show_colony_ids: bool,
-        #[arg(short = 'P', long = "profile-dir")]
-        profile_dirs: Vec<PathBuf>,
     },
     Trace {
         #[arg(short = 'o', long)]
         out: Option<PathBuf>,
-        #[arg(short = 'g', long)]
-        organism: Option<String>,
-        #[arg(short = 'c', long)]
-        cfu: Option<String>,
         #[command(flatten)]
-        placement: PlacementArgs,
-        #[arg(short = 'i', long)]
-        illumination: Option<String>,
-        #[arg(short = 'p', long)]
-        plate_profile: Option<String>,
-        #[arg(
-            short = 'b',
-            long = "background-mode",
-            visible_alias = "bg",
-            value_enum
-        )]
-        background_mode: Option<BackgroundModeArg>,
-        #[arg(short = 'd', long)]
-        duration: String,
-        #[arg(short = 's', long)]
-        step: String,
-        #[arg(long = "start-after", default_value = "0s")]
-        start_after: String,
-        #[arg(short = 't', long, default_value_t = 30.0)]
-        temperature_c: f32,
-        #[arg(long, value_enum)]
-        phase: Option<PhaseArg>,
-        #[arg(long, value_enum)]
-        look: Option<LookArg>,
-        #[arg(long, value_enum)]
-        opacity_class: Option<OpacityClassArg>,
-        #[arg(short = 'S', long, default_value_t = 42)]
-        seed: u64,
-        #[arg(short = 'w', long)]
-        width: Option<u32>,
-        #[arg(short = 'H', long)]
-        height: Option<u32>,
-        #[arg(long, default_value_t = 1.0)]
-        render_scale: f32,
-        #[arg(short = 'P', long = "profile-dir")]
-        profile_dirs: Vec<PathBuf>,
+        simulation: SimulationArgs,
     },
     Plate {
         #[command(subcommand)]
@@ -136,6 +53,51 @@ enum Command {
         #[command(subcommand)]
         command: PerfCommand,
     },
+}
+
+#[derive(Debug, clap::Args)]
+struct SimulationArgs {
+    #[arg(short = 'g', long)]
+    organism: String,
+    #[arg(short = 'c', long)]
+    cfu: String,
+    #[command(flatten)]
+    placement: PlacementArgs,
+    #[arg(short = 'i', long)]
+    illumination: String,
+    #[arg(short = 'p', long)]
+    plate_profile: Option<String>,
+    #[arg(
+        short = 'b',
+        long = "background-mode",
+        visible_alias = "bg",
+        value_enum
+    )]
+    background_mode: Option<BackgroundModeArg>,
+    #[arg(short = 'd', long)]
+    duration: String,
+    #[arg(short = 's', long)]
+    step: String,
+    #[arg(long = "start-after", default_value = "0s")]
+    start_after: String,
+    #[arg(short = 't', long, default_value_t = 30.0)]
+    temperature_c: f32,
+    #[arg(long, value_enum)]
+    phase: Option<PhaseArg>,
+    #[arg(long, value_enum)]
+    look: Option<LookArg>,
+    #[arg(long, value_enum)]
+    opacity_class: Option<OpacityClassArg>,
+    #[arg(short = 'S', long, default_value_t = 42)]
+    seed: u64,
+    #[arg(short = 'w', long)]
+    width: Option<u32>,
+    #[arg(short = 'H', long)]
+    height: Option<u32>,
+    #[arg(long, default_value_t = 1.0)]
+    render_scale: f32,
+    #[arg(short = 'P', long = "profile-dir")]
+    profile_dirs: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, Default, ValueEnum)]
@@ -257,246 +219,118 @@ enum PlateCommand {
 #[derive(Debug, Subcommand)]
 enum PerfCommand {
     Baseline {
-        #[arg(short = 'o', long)]
-        out: PathBuf,
-        #[arg(short = 'g', long)]
-        organism: String,
-        #[arg(short = 'i', long)]
-        illumination: String,
-        #[arg(short = 'p', long)]
-        plate_profile: String,
-        #[arg(short = 'd', long, default_value = "2d")]
-        duration: String,
-        #[arg(short = 's', long, default_value = "1h")]
-        step: String,
-        #[arg(long = "start-after", default_value = "0s")]
-        start_after: String,
-        #[arg(long, default_value_t = 30.0)]
-        temperature_c: f32,
-        #[arg(short = 'c', long, default_value = "50")]
-        cfu: String,
+        #[command(flatten)]
+        args: PerfArgs,
         #[arg(short = 'n', long, default_value_t = 3)]
         runs: u32,
-        #[arg(short = 'P', long = "profile-dir")]
-        profile_dirs: Vec<PathBuf>,
     },
     Profile {
-        #[arg(short = 'o', long)]
-        out: PathBuf,
-        #[arg(short = 'g', long)]
-        organism: String,
-        #[arg(short = 'i', long)]
-        illumination: String,
-        #[arg(short = 'p', long)]
-        plate_profile: String,
-        #[arg(short = 'd', long, default_value = "2d")]
-        duration: String,
-        #[arg(short = 's', long, default_value = "1h")]
-        step: String,
-        #[arg(long = "start-after", default_value = "0s")]
-        start_after: String,
-        #[arg(long, default_value_t = 30.0)]
-        temperature_c: f32,
-        #[arg(short = 'c', long, default_value = "50")]
-        cfu: String,
+        #[command(flatten)]
+        args: PerfArgs,
         #[arg(long, default_value_t = 100)]
         sample_hz: i32,
         #[arg(long, default_value = "target/perf")]
         profile_out: PathBuf,
-        #[arg(short = 'P', long = "profile-dir")]
-        profile_dirs: Vec<PathBuf>,
     },
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
-    let cli = Cli::parse();
+#[derive(Debug, clap::Args)]
+struct PerfArgs {
+    #[arg(short = 'o', long)]
+    out: PathBuf,
+    #[arg(short = 'g', long)]
+    organism: String,
+    #[arg(short = 'i', long)]
+    illumination: String,
+    #[arg(short = 'p', long)]
+    plate_profile: String,
+    #[arg(short = 'd', long, default_value = "2d")]
+    duration: String,
+    #[arg(short = 's', long, default_value = "1h")]
+    step: String,
+    #[arg(long = "start-after", default_value = "0s")]
+    start_after: String,
+    #[arg(long, default_value_t = 30.0)]
+    temperature_c: f32,
+    #[arg(short = 'c', long, default_value = "50")]
+    cfu: String,
+    #[arg(short = 'P', long = "profile-dir")]
+    profile_dirs: Vec<PathBuf>,
+}
 
-    match cli.command {
+impl PerfArgs {
+    fn generate(&self, out: &Path, seed: u64) -> Result<()> {
+        let simulation = SimulationArgs {
+            organism: self.organism.clone(),
+            cfu: self.cfu.clone(),
+            illumination: self.illumination.clone(),
+            plate_profile: Some(self.plate_profile.clone()),
+            placement: PlacementArgs::default(),
+            duration: self.duration.clone(),
+            step: self.step.clone(),
+            start_after: self.start_after.clone(),
+            temperature_c: self.temperature_c,
+            seed,
+            profile_dirs: self.profile_dirs.clone(),
+            background_mode: None,
+            phase: None,
+            look: None,
+            opacity_class: None,
+            width: None,
+            height: None,
+            render_scale: 1.0,
+        };
+        run_generate(out, OutputFormatArg::JpegSeq, 12, simulation, false)
+    }
+}
+
+fn main() -> Result<()> {
+    match Cli::parse().command {
         Command::Generate {
             out,
             output_format,
             fps,
-            organism,
-            cfu,
-            placement,
-            illumination,
-            plate_profile,
-            background_mode,
-            duration,
-            step,
-            start_after,
-            temperature_c,
-            phase,
-            look,
-            opacity_class,
-            seed,
-            width,
-            height,
-            render_scale,
+            simulation,
             show_colony_ids,
-            profile_dirs,
-        } => {
-            run_generate(
-                &out,
-                output_format,
-                fps,
-                organism,
-                cfu,
-                placement,
-                illumination,
-                plate_profile,
-                background_mode,
-                duration,
-                step,
-                start_after,
-                temperature_c,
-                phase,
-                look,
-                opacity_class,
-                seed,
-                width,
-                height,
-                render_scale,
-                show_colony_ids,
-                &profile_dirs,
-            )
-            .await
-        }
-        Command::Trace {
-            out,
-            organism,
-            cfu,
-            placement,
-            illumination,
-            plate_profile,
-            background_mode,
-            duration,
-            step,
-            start_after,
-            temperature_c,
-            phase,
-            look,
-            opacity_class,
-            seed,
-            width,
-            height,
-            render_scale,
-            profile_dirs,
-        } => {
-            run_trace(
-                out.as_deref(),
-                organism,
-                cfu,
-                placement,
-                illumination,
-                plate_profile,
-                background_mode,
-                duration,
-                step,
-                start_after,
-                temperature_c,
-                phase,
-                look,
-                opacity_class,
-                seed,
-                width,
-                height,
-                render_scale,
-                &profile_dirs,
-            )
-            .await
-        }
-        Command::Plate { command } => run_plate(command).await,
-        Command::Perf { command } => run_perf(command).await,
+        } => run_generate(&out, output_format, fps, simulation, show_colony_ids),
+        Command::Trace { out, simulation } => run_trace(out.as_deref(), simulation),
+        Command::Plate { command } => run_plate(command),
+        Command::Perf { command } => run_perf(command),
     }
 }
 
-struct RequestBuildOptions {
-    organism: Option<String>,
-    cfu: Option<String>,
-    placement: PlacementArgs,
-    illumination: Option<String>,
-    plate_baseline: Option<String>,
-    background_mode: Option<BackgroundModeArg>,
-    duration: String,
-    step: String,
-    start_after: String,
-    temperature_c: f32,
-    phase: Option<PhaseArg>,
-    look: Option<LookArg>,
-    opacity_class: Option<OpacityClassArg>,
-    seed: u64,
-    width: Option<u32>,
-    height: Option<u32>,
-    render_scale: f32,
-    show_colony_ids: bool,
+struct Simulation {
+    engine: Engine,
+    request: SimulationRequest,
+    organism: OrganismProfile,
+    illumination: IlluminationProfile,
+    background: SimulationBackground,
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn run_generate(
+fn run_generate(
     out: &Path,
     output_format: OutputFormatArg,
     fps: u32,
-    organism: Option<String>,
-    cfu: Option<String>,
-    placement: PlacementArgs,
-    illumination: Option<String>,
-    plate_profile: Option<String>,
-    background_mode: Option<BackgroundModeArg>,
-    duration: String,
-    step: String,
-    start_after: String,
-    temperature_c: f32,
-    phase: Option<PhaseArg>,
-    look: Option<LookArg>,
-    opacity_class: Option<OpacityClassArg>,
-    seed: u64,
-    width: Option<u32>,
-    height: Option<u32>,
-    render_scale: f32,
+    simulation: SimulationArgs,
     show_colony_ids: bool,
-    profile_dirs: &[PathBuf],
 ) -> Result<()> {
-    let db = load_profile_db(profile_dirs)?;
-    let (config, req, plate_baseline_id) = build_simulation_request(
-        RequestBuildOptions {
-            organism,
-            cfu,
-            placement,
-            illumination,
-            plate_baseline: plate_profile,
-            background_mode,
-            duration,
-            step,
-            start_after,
-            temperature_c,
-            phase,
-            look,
-            opacity_class,
-            seed,
-            width,
-            height,
-            render_scale,
-            show_colony_ids,
-        },
-        true,
+    let sim = simulation.resolve(show_colony_ids)?;
+    let mut frame_iter = sim.engine.frame_iter(
+        &sim.request,
+        &sim.organism,
+        &sim.illumination,
+        &sim.background,
     )?;
-
-    let engine = Engine::new(config);
-    let (organism, illumination_profile, background) =
-        resolve_render_inputs(&db, &req, plate_baseline_id.as_deref())?;
-    let mut frame_iter = engine.frame_iter(&req, &organism, &illumination_profile, &background)?;
     let manifest = frame_iter.manifest();
     let frame_count = frame_iter.frame_count();
 
     let manifest_path = match output_format {
         OutputFormatArg::JpegSeq => {
-            fs::create_dir_all(out).await?;
+            fs::create_dir_all(out)?;
             for frame in &mut frame_iter {
                 let frame = frame?;
                 let filename = elapsed_filename(frame.elapsed_seconds);
-                fs::write(out.join(filename), frame.image_jpeg_bytes).await?;
+                fs::write(out.join(filename), frame.image_jpeg_bytes)?;
             }
             out.join("manifest.json")
         }
@@ -518,7 +352,7 @@ async fn run_generate(
             };
 
             if let Some(parent) = video_path.parent() {
-                fs::create_dir_all(parent).await?;
+                fs::create_dir_all(parent)?;
             }
             let (width, height) = frame_iter.frame_dimensions();
             let mut frames_written = 0usize;
@@ -556,7 +390,7 @@ async fn run_generate(
         }
     };
 
-    fs::write(&manifest_path, serde_json::to_vec_pretty(&manifest)?).await?;
+    fs::write(&manifest_path, serde_json::to_vec_pretty(&manifest)?)?;
 
     match output_format {
         OutputFormatArg::JpegSeq => {
@@ -567,189 +401,120 @@ async fn run_generate(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn run_trace(
-    out: Option<&Path>,
-    organism: Option<String>,
-    cfu: Option<String>,
-    placement: PlacementArgs,
-    illumination: Option<String>,
-    plate_profile: Option<String>,
-    background_mode: Option<BackgroundModeArg>,
-    duration: String,
-    step: String,
-    start_after: String,
-    temperature_c: f32,
-    phase: Option<PhaseArg>,
-    look: Option<LookArg>,
-    opacity_class: Option<OpacityClassArg>,
-    seed: u64,
-    width: Option<u32>,
-    height: Option<u32>,
-    render_scale: f32,
-    profile_dirs: &[PathBuf],
-) -> Result<()> {
-    let db = load_profile_db(profile_dirs)?;
-    let (config, req, plate_baseline_id) = build_simulation_request(
-        RequestBuildOptions {
-            organism,
-            cfu,
-            placement,
-            illumination,
-            plate_baseline: plate_profile,
-            background_mode,
-            duration,
-            step,
-            start_after,
-            temperature_c,
-            phase,
-            look,
-            opacity_class,
-            seed,
-            width,
-            height,
-            render_scale,
-            show_colony_ids: false,
-        },
-        false,
+fn run_trace(out: Option<&Path>, simulation: SimulationArgs) -> Result<()> {
+    let sim = simulation.resolve(false)?;
+    let samples = sim.engine.trace_iter(
+        &sim.request,
+        &sim.organism,
+        &sim.illumination,
+        &sim.background,
     )?;
-
-    let engine = Engine::new(config);
-    let (organism, illumination_profile, background) =
-        resolve_render_inputs(&db, &req, plate_baseline_id.as_deref())?;
-    let mut jsonl = Vec::new();
-    for sample in engine.trace_iter(&req, &organism, &illumination_profile, &background)? {
-        serde_json::to_writer(&mut jsonl, &sample)?;
-        jsonl.push(b'\n');
-    }
-
-    if let Some(out) = out {
-        if let Some(parent) = out.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent).await?;
-            }
+    let mut writer: Box<dyn Write> = if let Some(path) = out {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
         }
-        fs::write(out, jsonl).await?;
+        Box::new(BufWriter::new(fs::File::create(path)?))
     } else {
-        io::stdout().write_all(&jsonl)?;
+        Box::new(io::stdout().lock())
+    };
+    for sample in samples {
+        serde_json::to_writer(&mut writer, &sample)?;
+        writeln!(writer)?;
     }
-
+    writer.flush()?;
     Ok(())
 }
 
-fn build_simulation_request(
-    options: RequestBuildOptions,
-    warn_missing_source_dims: bool,
-) -> Result<(EngineConfig, SimulationRequest, Option<String>)> {
-    let phase_preset = options.phase.map(Into::into);
-    let look_preset = options.look.map(Into::into);
-    let opacity = options.opacity_class.map(Into::into);
-    let background_mode_resolved = options
-        .background_mode
-        .map(Into::into)
-        .unwrap_or(BackgroundMode::PlateImage);
+impl SimulationArgs {
+    fn resolve(self, show_colony_ids: bool) -> Result<Simulation> {
+        let db = load_profile_db(&self.profile_dirs)?;
+        let phase_preset = self.phase.map(Into::into);
+        let look_preset = self.look.map(Into::into);
+        let opacity = self.opacity_class.map(Into::into);
+        let background_mode_resolved = self
+            .background_mode
+            .map(Into::into)
+            .unwrap_or(BackgroundMode::PlateImage);
 
-    let organism_id = options.organism.context("--organism is required")?;
-    let illumination_id = options.illumination.context("--illumination is required")?;
-    let cfu_spec_raw = options.cfu.context("--cfu is required")?;
+        let organism_id = self.organism;
+        let illumination_id = self.illumination;
+        let cfu_spec = parse_cfu_spec(&self.cfu)?;
+        let duration_seconds = parse_time_span(&self.duration)?;
+        let step_seconds = parse_time_span(&self.step)?;
+        let start_after_seconds = parse_time_span_allow_zero(&self.start_after)?;
 
-    let cfu_spec = parse_cfu_spec(&cfu_spec_raw)?;
-    let duration_seconds = parse_time_span(&options.duration)?;
-    let step_seconds = parse_time_span(&options.step)?;
-    let start_after_seconds = parse_time_span_allow_zero(&options.start_after)?;
-
-    let plate_baseline_id = match background_mode_resolved {
-        BackgroundMode::Blankfield => None,
-        BackgroundMode::PlateImage => Some(
-            options
-                .plate_baseline
-                .context("--plate-profile is required for plate mode")?,
-        ),
-    };
-
-    let config = EngineConfig::default();
-    let source_dims =
-        source_dims_for_request(background_mode_resolved, plate_baseline_id.as_deref());
-    if warn_missing_source_dims
-        && background_mode_resolved == BackgroundMode::PlateImage
-        && source_dims.is_none()
-        && (options.width.is_none() || options.height.is_none())
-    {
-        eprintln!(
-            "warning: plate source dimensions unavailable; using fallback output size defaults"
+        let organism = db
+            .organism(&organism_id)
+            .cloned()
+            .with_context(|| format!("unknown organism profile: {organism_id}"))?;
+        let illumination = db
+            .illumination(&illumination_id)
+            .cloned()
+            .with_context(|| format!("unknown illumination profile: {illumination_id}"))?;
+        let plating = self.placement.resolve()?;
+        let background = match background_mode_resolved {
+            BackgroundMode::Blankfield => SimulationBackground::Blankfield,
+            BackgroundMode::PlateImage => {
+                let id = self
+                    .plate_profile
+                    .context("--plate-profile is required for plate mode")?;
+                let asset = builtin_plate_baseline_by_id(&id)
+                    .with_context(|| format!("unknown plate baseline: {id}"))?;
+                if matches!(plating, PlatingMode::WaspStandardLog { .. })
+                    && asset.plate_type != PlateType::PetriDish
+                {
+                    bail!("WASP placement requires a Petri dish or blankfield");
+                }
+                SimulationBackground::PlateBaseline(asset.decode(illumination.mode)?)
+            }
+        };
+        let config = EngineConfig::default();
+        let source_dims = match &background {
+            SimulationBackground::Blankfield => None,
+            SimulationBackground::PlateBaseline(plate) => Some(plate.image.dimensions()),
+        };
+        let (width, height) = resolve_output_size(
+            self.width,
+            self.height,
+            source_dims,
+            config.default_width,
+            config.default_height,
         );
-    }
-    let (width, height) = resolve_output_size(
-        options.width,
-        options.height,
-        source_dims,
-        config.default_width,
-        config.default_height,
-    );
 
-    Ok((
-        config,
-        SimulationRequest {
+        let request = SimulationRequest {
             organism_id,
             illumination_id,
             background_mode: background_mode_resolved,
             cfu: cfu_spec,
-            plating: options.placement.resolve()?,
+            plating,
             time: TimeSpec {
                 start_after_seconds,
                 duration_seconds,
                 step_seconds,
             },
             temperature: TemperatureSpec {
-                constant_c: options.temperature_c,
+                constant_c: self.temperature_c,
             },
             phase: phase_preset.unwrap_or(PhasePreset::Mid),
             look: look_preset.unwrap_or(LookPreset::Realistic),
             opacity_class: opacity.unwrap_or(OpacityClass::Standard),
-            seed: options.seed,
+            seed: self.seed,
             width,
             height,
-            show_colony_ids: options.show_colony_ids,
-            render_scale: options.render_scale.clamp(0.05, 4.0),
-        },
-        plate_baseline_id,
-    ))
+            show_colony_ids,
+            render_scale: self.render_scale.clamp(0.05, 4.0),
+        };
+        Ok(Simulation {
+            engine: Engine::new(config),
+            request,
+            organism,
+            illumination,
+            background,
+        })
+    }
 }
 
-fn resolve_render_inputs(
-    db: &ProfileDb,
-    req: &SimulationRequest,
-    plate_baseline_id: Option<&str>,
-) -> Result<(OrganismProfile, IlluminationProfile, SimulationBackground)> {
-    let organism = db
-        .organism(&req.organism_id)
-        .cloned()
-        .ok_or_else(|| anyhow::anyhow!("unknown organism profile: {}", req.organism_id))?;
-    let illumination = db
-        .illumination(&req.illumination_id)
-        .cloned()
-        .ok_or_else(|| anyhow::anyhow!("unknown illumination profile: {}", req.illumination_id))?;
-
-    let background = match req.background_mode {
-        BackgroundMode::Blankfield => SimulationBackground::Blankfield,
-        BackgroundMode::PlateImage => {
-            let id = plate_baseline_id.context("--plate-profile is required for plate mode")?;
-            let asset = builtin_plate_baseline_by_id(id)
-                .ok_or_else(|| anyhow::anyhow!("unknown plate baseline: {id}"))?;
-            if matches!(req.plating, PlatingMode::WaspStandardLog { .. })
-                && asset.plate_type != PlateType::PetriDish
-            {
-                bail!("WASP placement requires a Petri dish or blankfield");
-            }
-            let plate: PlateBaseline = asset.decode(illumination.mode)?;
-            SimulationBackground::PlateBaseline(plate)
-        }
-    };
-
-    Ok((organism, illumination, background))
-}
-
-async fn run_plate(command: PlateCommand) -> Result<()> {
+fn run_plate(command: PlateCommand) -> Result<()> {
     match command {
         PlateCommand::List { profile_dirs: _ } => {
             let mut items: Vec<_> = BUILTIN_PLATE_BASELINES.iter().collect();
@@ -765,52 +530,16 @@ async fn run_plate(command: PlateCommand) -> Result<()> {
     }
 }
 
-async fn run_perf(command: PerfCommand) -> Result<()> {
+fn run_perf(command: PerfCommand) -> Result<()> {
     init_tracing();
     match command {
-        PerfCommand::Baseline {
-            out,
-            organism,
-            illumination,
-            plate_profile,
-            duration,
-            step,
-            start_after,
-            temperature_c,
-            cfu,
-            runs,
-            profile_dirs,
-        } => {
+        PerfCommand::Baseline { args, runs } => {
             let runs = runs.max(1);
             let mut times_ms = Vec::with_capacity(runs as usize);
             for idx in 0..runs {
-                let run_out = out.join(format!("run_{:03}", idx + 1));
+                let run_out = args.out.join(format!("run_{:03}", idx + 1));
                 let start = Instant::now();
-                run_generate(
-                    &run_out,
-                    OutputFormatArg::JpegSeq,
-                    12,
-                    Some(organism.clone()),
-                    Some(cfu.clone()),
-                    PlacementArgs::default(),
-                    Some(illumination.clone()),
-                    Some(plate_profile.clone()),
-                    Some(BackgroundModeArg::Plate),
-                    duration.clone(),
-                    step.clone(),
-                    start_after.clone(),
-                    temperature_c,
-                    None,
-                    None,
-                    None,
-                    42 + idx as u64,
-                    None,
-                    None,
-                    1.0,
-                    false,
-                    &profile_dirs,
-                )
-                .await?;
+                args.generate(&run_out, 42 + idx as u64)?;
                 let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
                 times_ms.push(elapsed_ms);
                 info!(run = idx + 1, elapsed_ms, "perf baseline run complete");
@@ -826,46 +555,13 @@ async fn run_perf(command: PerfCommand) -> Result<()> {
             Ok(())
         }
         PerfCommand::Profile {
-            out,
-            organism,
-            illumination,
-            plate_profile,
-            duration,
-            step,
-            start_after,
-            temperature_c,
-            cfu,
+            args,
             sample_hz,
             profile_out,
-            profile_dirs,
         } => {
             let guard = ProfilerGuard::new(sample_hz.max(10))?;
             let start = Instant::now();
-            run_generate(
-                &out,
-                OutputFormatArg::JpegSeq,
-                12,
-                Some(organism.clone()),
-                Some(cfu),
-                PlacementArgs::default(),
-                Some(illumination),
-                Some(plate_profile),
-                Some(BackgroundModeArg::Plate),
-                duration,
-                step,
-                start_after,
-                temperature_c,
-                None,
-                None,
-                None,
-                42,
-                None,
-                None,
-                1.0,
-                false,
-                &profile_dirs,
-            )
-            .await?;
+            args.generate(&args.out, 42)?;
             let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
 
             std::fs::create_dir_all(&profile_out)?;
@@ -894,22 +590,6 @@ async fn run_perf(command: PerfCommand) -> Result<()> {
 }
 
 fn load_profile_db(profile_dirs: &[PathBuf]) -> Result<ProfileDb> {
-    let db = load_profile_db_any(profile_dirs)?;
-    if db.organisms.is_empty() {
-        bail!(
-            "no organism profiles found; defaults should come from crates/synthris-core/profiles/organisms or pass --profile-dir"
-        );
-    }
-    if db.illuminations.is_empty() {
-        bail!(
-            "no illumination profiles found; defaults should come from crates/synthris-core/profiles/illumination or pass --profile-dir"
-        );
-    }
-
-    Ok(db)
-}
-
-fn load_profile_db_any(profile_dirs: &[PathBuf]) -> Result<ProfileDb> {
     let mut cfg = ProfileDbConfig::default();
     if !profile_dirs.is_empty() {
         cfg.search_paths = profile_dirs.to_vec();
@@ -1004,17 +684,6 @@ fn unix_timestamp_secs() -> u64 {
         .as_secs()
 }
 
-fn source_dims_for_request(
-    mode: BackgroundMode,
-    plate_baseline_id: Option<&str>,
-) -> Option<(u32, u32)> {
-    if mode != BackgroundMode::PlateImage {
-        return None;
-    }
-    let asset = builtin_plate_baseline_by_id(plate_baseline_id?)?;
-    Some((asset.source_size.width, asset.source_size.height))
-}
-
 fn resolve_output_size(
     width: Option<u32>,
     height: Option<u32>,
@@ -1059,6 +728,55 @@ fn resolve_output_size(
 mod tests {
     use super::{parse_cfu_spec, parse_time_span, parse_time_span_allow_zero, resolve_output_size};
     use synthris_core::CfuSpec;
+
+    #[test]
+    fn generate_and_trace_resolve_the_same_simulation() {
+        use super::{Cli, Command};
+        use clap::Parser;
+        let resolve = |command| {
+            let cli = Cli::try_parse_from([
+                "synthris",
+                command,
+                "-o",
+                "out",
+                "-g",
+                "morrow",
+                "-c",
+                "10-20",
+                "-i",
+                "frontlit",
+                "--bg",
+                "blankfield",
+                "-d",
+                "2h",
+                "-s",
+                "1h",
+                "--start-after",
+                "5m",
+                "--plating",
+                "clustered",
+                "--opacity-class",
+                "dense",
+                "--render-scale",
+                "0.75",
+                "-S",
+                "73",
+            ])
+            .unwrap();
+            let simulation = match cli.command {
+                Command::Generate { simulation, .. } | Command::Trace { simulation, .. } => {
+                    simulation
+                }
+                _ => unreachable!(),
+            };
+            simulation.resolve(false).unwrap().request
+        };
+        let request = resolve("generate");
+        assert_eq!(request, resolve("trace"));
+        assert_eq!(request.plating, synthris_core::PlatingMode::Clustered);
+        assert_eq!(request.time.start_after_seconds, 300);
+        assert_eq!(request.seed, 73);
+    }
 
     #[test]
     fn volume_is_required_only_for_wasp() {
