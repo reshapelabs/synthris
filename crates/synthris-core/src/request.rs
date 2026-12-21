@@ -62,6 +62,7 @@ pub struct TemperatureSpec {
 pub enum PlatingMode {
     #[default]
     Uniform,
+    Clustered,
     WaspStandardLog {
         volume_ul: u16,
     },

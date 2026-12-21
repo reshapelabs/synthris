@@ -142,6 +142,7 @@ enum Command {
 enum PlatingArg {
     #[default]
     Uniform,
+    Clustered,
     WaspStandardLog,
 }
 
@@ -159,7 +160,8 @@ impl PlacementArgs {
     fn resolve(self) -> Result<PlatingMode> {
         match (self.plating, self.volume_ul) {
             (PlatingArg::Uniform, None) => Ok(PlatingMode::Uniform),
-            (PlatingArg::Uniform, Some(_)) => {
+            (PlatingArg::Clustered, None) => Ok(PlatingMode::Clustered),
+            (PlatingArg::Uniform | PlatingArg::Clustered, Some(_)) => {
                 bail!("--volume-ul requires --plating wasp-standard-log")
             }
             (PlatingArg::WaspStandardLog, Some(volume_ul)) => {

@@ -37,6 +37,7 @@ pub struct SeedingInput<'a> {
     pub roi: &'a Roi,
     pub layout: Option<&'a super::spiral::Layout>,
     pub count: u32,
+    pub clustered: bool,
     pub max_radius_px: u32,
     pub opacity_class: OpacityClass,
     pub organism: &'a OrganismProfile,
@@ -79,8 +80,35 @@ pub fn poisson_disc_with_delay(
             };
             point
         } else {
-            let x = x0 as i32 + (rng.next_u32() % w.max(1)) as i32;
-            let y = y0 as i32 + (rng.next_u32() % h.max(1)) as i32;
+            // Place some centers near the previous one to form pairs and short chains.
+            let (x, y) = if let Some(last) = out
+                .last()
+                .filter(|_| input.clustered && rng.next_f32() < 0.16)
+            {
+                let angle = rng.next_f32() * TAU;
+                let spacing = input.max_radius_px as f32 * (1.45 + 0.65 * rng.next_f32());
+                (
+                    last.x + (spacing * angle.cos()).round() as i32,
+                    last.y + (spacing * angle.sin()).round() as i32,
+                )
+            } else {
+                let x = x0 as i32 + (rng.next_u32() % w) as i32;
+                let y = y0 as i32 + (rng.next_u32() % h) as i32;
+                // Taper the density of cluster origins near the dish wall.
+                if input.clustered
+                    && let Roi::Circle {
+                        x: cx,
+                        y: cy,
+                        radius,
+                    } = *input.roi
+                {
+                    let r = (x as f32 - cx as f32).hypot(y as f32 - cy as f32) / radius as f32;
+                    if rng.next_f32() < 0.94 * r.powi(3) {
+                        continue;
+                    }
+                }
+                (x, y)
+            };
             if !input.roi.contains(x, y)
                 || out.iter().any(|c| {
                     let dx = c.x - x;
@@ -102,7 +130,8 @@ pub fn poisson_disc_with_delay(
 
         let jitter_low = params.kappa_jitter_low.min(params.kappa_jitter_high);
         let jitter_high = params.kappa_jitter_low.max(params.kappa_jitter_high);
-        let jitter = jitter_low + (jitter_high - jitter_low) * rng.next_f32();
+        let jitter_fraction = rng.next_f32();
+        let jitter = jitter_low + (jitter_high - jitter_low) * jitter_fraction;
 
         let phenotype = sample_phenotype(&input.organism.phenotypes, rng);
 
@@ -117,7 +146,8 @@ pub fn poisson_disc_with_delay(
                 anisotropy_scale: 1.0 + (rng.next_f32() * 2.0 - 1.0) * params.morphology_jitter,
                 wobble_phase: rng.next_f32() * TAU,
                 edge_roughness: phenotype.edge_roughness,
-                spread_bias: phenotype.spread_bias,
+                spread_bias: phenotype.spread_bias
+                    * (1.0 + 0.4 * params.morphology_jitter * (2.0 * jitter_fraction - 1.0)),
                 core_density: phenotype.core_density,
                 phenotype: phenotype.id,
             },

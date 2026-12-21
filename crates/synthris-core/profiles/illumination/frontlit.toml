@@ -1,9 +1,9 @@
 id = "frontlit"
 mode = "frontlit"
 background_rgb = [218, 212, 204]
-colony_rgb = [188, 182, 174]
+colony_rgb = [222, 220, 194]
 backlit_absorbance = 1.0
-frontlit_contrast = 0.92
+frontlit_contrast = 1.0
 
 [optics_model]
 type = "attenuation_blend_v2"
@@ -18,9 +18,9 @@ translucency_max = 1.2
 
 [optics_model.frontlit]
 min_contrast = 0.2
-target_edge_base = 0.62
-target_edge_gain = 0.22
-blend_alpha = 0.56
+target_edge_base = 0.64
+target_edge_gain = 0.36
+blend_alpha = 0.87
 
 [optics_model.look]
 clean = 0.9

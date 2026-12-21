@@ -79,6 +79,7 @@ pub fn attenuation_blend_v2(
         * shape.thickness.clamp(0.0, 1.5)
         * (0.75 + 0.5 * input.growth_state.biomass_norm);
 
+    let background = *pixel;
     match input.illumination_mode {
         IlluminationMode::Backlit => apply_backlit(
             pixel,
@@ -90,6 +91,10 @@ pub fn attenuation_blend_v2(
             &params.backlit,
         ),
         IlluminationMode::Frontlit => apply_frontlit(pixel, input, shape, &params.frontlit),
+    }
+
+    for channel in 0..3 {
+        pixel.0[channel] = blend(background.0[channel], pixel.0[channel], shape.coverage);
     }
 }
 
@@ -105,7 +110,6 @@ fn apply_backlit(
     let absorb = input.backlit_absorbance.max(constants.min_absorbance);
     let edge_multiplier =
         constants.attenuation_edge_base + constants.attenuation_edge_gain * edge_weight;
-    let attenuation = (-kappa * thickness * absorb * edge_multiplier).exp();
 
     let viability = input.growth_state.viability_norm.clamp(0.2, 1.0);
     let translucency = input
@@ -113,6 +117,9 @@ fn apply_backlit(
         .translucency
         .clamp(constants.translucency_min, constants.translucency_max)
         * (0.7 + 0.4 * viability);
+    // Translucency reduces optical depth without brightening the background at the rim.
+    let attenuation =
+        (-kappa * thickness * absorb * edge_multiplier / translucency.max(0.01)).exp();
 
     for channel in 0..3 {
         let bg = pixel.0[channel] as f32;
@@ -120,11 +127,11 @@ fn apply_backlit(
             * (1.0 - attenuation)
             * constants.tint_strength
             * (0.6 + 0.5 * input.growth_state.biomass_norm);
-        let value = bg * attenuation * translucency + tint;
+        let value = bg * attenuation + tint;
         pixel.0[channel] = value.clamp(0.0, 255.0) as u8;
     }
 
-    apply_pigment(pixel, input, shape, 1.15);
+    apply_pigment(pixel, input, shape, 0.61);
 }
 
 fn apply_frontlit(
@@ -134,16 +141,17 @@ fn apply_frontlit(
     constants: &FrontlitOpticsParams,
 ) {
     let contrast = input.frontlit_contrast.max(constants.min_contrast)
-        * (0.85 + 0.3 * input.growth_state.roughness_norm);
+        * (0.95 + 0.05 * input.growth_state.roughness_norm);
 
     for channel in 0..3 {
         let target = input.colony_rgb[channel] as f32
             * (constants.target_edge_base + constants.target_edge_gain * shape.edge_weight)
-            * contrast;
+            * contrast
+            * (1.0 + shape.relief);
         pixel.0[channel] = blend(
             pixel.0[channel],
             target.clamp(0.0, 255.0) as u8,
-            constants.blend_alpha,
+            constants.blend_alpha * (0.75 + 0.25 * shape.thickness) * input.colony_kappa_scale,
         );
     }
 
@@ -165,7 +173,6 @@ fn apply_pigment(
     let growth_visibility = (0.35 + 0.65 * input.growth_state.biomass_norm).clamp(0.0, 1.0);
     let alpha = (input.material.pigment_strength
         * mode_scale
-        * shape.coverage.clamp(0.0, 1.0)
         * (0.45 + 0.55 * thickness_visibility)
         * growth_visibility)
         .clamp(0.0, 1.0);

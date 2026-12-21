@@ -33,7 +33,7 @@ impl PlateBaselineAsset {
             IlluminationMode::Frontlit => self.frontlit_image_jpeg,
             IlluminationMode::Backlit => self.backlit_image_jpeg,
         };
-        let image = image::load_from_memory(image_bytes)
+        let mut image = image::load_from_memory(image_bytes)
             .with_context(|| format!("failed decoding plate baseline asset '{}'", self.id))?
             .to_rgb8();
         if image.width() != self.source_size.width || image.height() != self.source_size.height {
@@ -45,6 +45,28 @@ impl PlateBaselineAsset {
                 image.width(),
                 image.height()
             );
+        }
+        if self.id == PETRIDISH_1.id {
+            // Match the empty agar to the reference exposures while keeping black and white fixed.
+            let (source, target) = match illumination_mode {
+                IlluminationMode::Frontlit => ([121, 127, 112], [106, 115, 103]),
+                IlluminationMode::Backlit => ([231, 222, 212], [213, 215, 208]),
+            };
+            let curves: [[u8; 256]; 3] = std::array::from_fn(|c| {
+                std::array::from_fn(|v| {
+                    let (a, b) = (source[c], target[c]);
+                    if v <= a {
+                        ((v * b + a / 2) / a) as u8
+                    } else {
+                        (b + (v - a) * (255 - b) / (255 - a)) as u8
+                    }
+                })
+            });
+            for pixel in image.pixels_mut() {
+                for c in 0..3 {
+                    pixel[c] = curves[c][pixel[c] as usize];
+                }
+            }
         }
         PlateBaseline::new(image, self.growth_area)
     }

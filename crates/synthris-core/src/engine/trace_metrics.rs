@@ -2,7 +2,6 @@ use image::RgbImage;
 
 use super::models::ModelBundle;
 use super::seeding::ColonySeed;
-use super::shape::GeometryInput;
 use super::{GrowthTraceSample, SimulationRequest, paint_colony, percentile_sorted};
 use crate::roi::Roi;
 
@@ -26,7 +25,7 @@ pub(super) fn compute_trace_sample(
 
     let mut radii = Vec::with_capacity(colony_seeds.len());
     let mut occupied_mask = vec![false; (width as usize) * (height as usize)];
-    let mut occupied_pixels = 0u32;
+
     for colony in colony_seeds {
         let age_h = (t_h - colony.onset_h).max(0.0);
         let growth_state = models.growth.eval_state(
@@ -41,42 +40,10 @@ pub(super) fn compute_trace_sample(
         }
         radii.push(radius);
 
-        let radius_i = radius.max(1.0) as i32;
-        let min_x = (colony.x - radius_i).max(0);
-        let max_x = (colony.x + radius_i).min((width.saturating_sub(1)) as i32);
-        let min_y = (colony.y - radius_i).max(0);
-        let max_y = (colony.y + radius_i).min((height.saturating_sub(1)) as i32);
-        for y in min_y..=max_y {
-            for x in min_x..=max_x {
-                if !roi.contains(x, y) {
-                    continue;
-                }
-                let dx = x - colony.x;
-                let dy = y - colony.y;
-                let Some(shape_sample) = models.geometry.sample(&GeometryInput {
-                    dx: dx as f32,
-                    dy: dy as f32,
-                    radius_px: radius,
-                    age_h,
-                    growth_state,
-                    morphology: colony.morphology,
-                }) else {
-                    continue;
-                };
-                if shape_sample.coverage <= 0.0 {
-                    continue;
-                }
-
-                let idx = y as usize * width as usize + x as usize;
-                if !occupied_mask[idx] {
-                    occupied_mask[idx] = true;
-                    occupied_pixels += 1;
-                }
-            }
-        }
-
         paint_colony(
             frame_img,
+            background_template,
+            Some(&mut occupied_mask),
             colony,
             age_h,
             growth_state,
@@ -88,6 +55,7 @@ pub(super) fn compute_trace_sample(
         );
     }
 
+    let occupied_pixels = occupied_mask.iter().filter(|&&v| v).count() as u32;
     radii.sort_by(f32::total_cmp);
     let visible_colonies = radii.len() as u32;
     let radius_sum: f32 = radii.iter().sum();

@@ -31,6 +31,10 @@ pub trait SeedingModel: Send + Sync {
 }
 
 pub trait GeometryModel: Send + Sync {
+    fn extent(&self, input: &GeometryInput) -> i32 {
+        shape::extent(input, 1.0)
+    }
+
     fn sample(&self, input: &GeometryInput) -> Option<GeometrySample>;
 }
 
@@ -333,6 +337,11 @@ struct AnisotropicBlobGeometryModel {
 }
 
 impl GeometryModel for AnisotropicBlobGeometryModel {
+    fn extent(&self, input: &GeometryInput) -> i32 {
+        let (axis, wobble) = shape::blob_scales(&self.params, input);
+        shape::extent(input, axis.max(axis.recip()) * (1.0 + wobble.abs()))
+    }
+
     fn sample(&self, input: &GeometryInput) -> Option<GeometrySample> {
         shape::anisotropic_blob_v1(&self.params, input)
     }

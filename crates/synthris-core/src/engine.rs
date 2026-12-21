@@ -208,6 +208,8 @@ impl FrameIterator {
 
             paint_colony(
                 &mut self.frame_img,
+                &self.background_template,
+                None,
                 colony,
                 age_h,
                 growth_state,
@@ -414,6 +416,7 @@ impl Engine {
         let layout = spiral::Layout::new(request.plating, &roi, width, height)?;
         let seeding_input = SeedingInput {
             layout: layout.as_ref(),
+            clustered: request.plating == crate::PlatingMode::Clustered,
             roi: &roi,
             count: cfu_count,
             max_radius_px: self.config.max_colony_radius_px.min(inferred_rmax),
@@ -468,6 +471,8 @@ fn count_roi_pixels(width: u32, height: u32, roi: &Roi) -> u32 {
 #[allow(clippy::too_many_arguments)]
 fn paint_colony(
     img: &mut RgbImage,
+    background: &RgbImage,
+    mut occupied: Option<&mut [bool]>,
     colony: &ColonySeed,
     age_h: f32,
     growth_state: growth::GrowthState,
@@ -479,7 +484,20 @@ fn paint_colony(
 ) {
     let radius = growth_state.radius_px;
     let (w, h) = img.dimensions();
-    let radius_i = radius.max(1.0) as i32;
+    // The strongest reflections converge slightly below the frame center.
+    let cx = w as f32 * 0.5 - colony.x as f32;
+    let cy = h as f32 * 0.56 - colony.y as f32;
+    let norm = cx.hypot(cy).max(w.min(h) as f32 * 0.065);
+    let geometry = GeometryInput {
+        light: [cx / norm, cy / norm],
+        dx: 0.0,
+        dy: 0.0,
+        radius_px: radius,
+        age_h,
+        growth_state,
+        morphology: colony.morphology,
+    };
+    let radius_i = models.geometry.extent(&geometry);
     let min_x = (colony.x - radius_i).max(0);
     let max_x = (colony.x + radius_i).min((w.saturating_sub(1)) as i32);
     let min_y = (colony.y - radius_i).max(0);
@@ -497,10 +515,7 @@ fn paint_colony(
             let Some(shape_sample) = models.geometry.sample(&GeometryInput {
                 dx: dx as f32,
                 dy: dy as f32,
-                radius_px: radius,
-                age_h,
-                growth_state,
-                morphology: colony.morphology,
+                ..geometry
             }) else {
                 continue;
             };
@@ -509,9 +524,18 @@ fn paint_colony(
                 continue;
             }
 
-            let pixel = img.get_pixel_mut(x as u32, y as u32);
+            // Exclude the blurred fringe from the geometric footprint.
+            if shape_sample.coverage >= 0.5
+                && let Some(mask) = occupied.as_deref_mut()
+            {
+                mask[y as usize * w as usize + x as usize] = true;
+            }
+
+            // Neighboring domes share one surface. Stacking their opacity creates dark seams.
+            let base = *background.get_pixel(x as u32, y as u32);
+            let mut shaded = base;
             models.optics.shade(
-                pixel,
+                &mut shaded,
                 &shape_sample,
                 growth_state,
                 colony.morphology.phenotype,
@@ -520,7 +544,19 @@ fn paint_colony(
                 colony.kappa_scale,
                 radius_ratio,
             );
+            composite(img.get_pixel_mut(x as u32, y as u32), base, shaded);
         }
+    }
+}
+
+fn composite(pixel: &mut image::Rgb<u8>, base: image::Rgb<u8>, shaded: image::Rgb<u8>) {
+    let contrast = |color: &image::Rgb<u8>| {
+        (0..3)
+            .map(|i| color[i].abs_diff(base[i]) as u16)
+            .sum::<u16>()
+    };
+    if *pixel == base || contrast(&shaded) > contrast(pixel) {
+        *pixel = shaded;
     }
 }
 
@@ -857,5 +893,153 @@ mod tests {
             .expect("trace_iter")
             .collect();
         assert_eq!(samples.len(), 3);
+    }
+
+    #[test]
+    fn coverage_blends_the_complete_colony_in_both_lighting_modes() {
+        let growth = super::growth::GrowthState {
+            radius_px: 20.0,
+            biomass_norm: 1.0,
+            viability_norm: 1.0,
+            roughness_norm: 0.5,
+        };
+        for mode in [IlluminationMode::Frontlit, IlluminationMode::Backlit] {
+            let models =
+                super::build_model_bundle(&test_organism(), &test_illumination(mode), 1.0).unwrap();
+            let shade = |coverage| {
+                let mut pixel = image::Rgb([220, 210, 200]);
+                let shape = super::shape::GeometrySample {
+                    coverage,
+                    edge_weight: 0.6,
+                    thickness: 0.7,
+                    relief: 0.1,
+                };
+                models.optics.shade(
+                    &mut pixel,
+                    &shape,
+                    growth,
+                    PhenotypeKind::SmoothRound,
+                    OpacityClass::Standard,
+                    LookPreset::Realistic,
+                    1.0,
+                    1.0,
+                );
+                pixel.0
+            };
+            let background = shade(0.0);
+            let half = shade(0.5);
+            let full = shade(1.0);
+            assert_eq!(background, [220, 210, 200]);
+            assert_ne!(background, full);
+            for i in 0..3 {
+                assert_eq!(half[i], background[i].midpoint(full[i]));
+            }
+        }
+    }
+
+    #[test]
+    fn stretched_colony_keeps_its_soft_edge_beyond_the_nominal_radius() {
+        use super::shape::{ColonyMorphology, GeometryInput};
+        let models = super::build_model_bundle(
+            &test_organism(),
+            &test_illumination(IlluminationMode::Frontlit),
+            1.0,
+        )
+        .unwrap();
+        let mut input = GeometryInput {
+            light: [0.0, 0.0],
+            dx: 0.0,
+            dy: 0.0,
+            radius_px: 25.0,
+            age_h: 24.0,
+            growth_state: super::growth::GrowthState {
+                radius_px: 25.0,
+                biomass_norm: 1.0,
+                viability_norm: 1.0,
+                roughness_norm: 0.5,
+            },
+            morphology: ColonyMorphology {
+                angle_rad: 0.0,
+                anisotropy_scale: 1.0,
+                wobble_phase: 0.0,
+                edge_roughness: 0.0,
+                spread_bias: 1.0,
+                core_density: 1.0,
+                phenotype: PhenotypeKind::SmoothRound,
+            },
+        };
+        let extent = models.geometry.extent(&input);
+        // The smooth phenotype scales the major axis by 1 + 0.2 * 0.8.
+        input.dx = 29.0;
+        assert!(extent > 29);
+        let edge = models.geometry.sample(&input).unwrap();
+        assert!((edge.coverage - 0.5).abs() < 1e-4);
+        input.dx = extent as f32;
+        assert!(models.geometry.sample(&input).is_none());
+    }
+
+    #[test]
+    fn clustered_placement_is_paired_and_repeatable() {
+        let engine = Engine::new(EngineConfig::default());
+        let mut req = test_request(BackgroundMode::Blankfield);
+        req.plating = crate::PlatingMode::Clustered;
+        req.cfu = CfuSpec::Exact(100);
+        req.width = 1200;
+        req.height = 1200;
+        let generate = |mode| {
+            engine
+                .frame_iter(
+                    &req,
+                    &test_organism(),
+                    &test_illumination(mode),
+                    &SimulationBackground::Blankfield,
+                )
+                .unwrap()
+                .manifest()
+                .centers_px
+        };
+        let centers = generate(IlluminationMode::Frontlit);
+        assert_eq!(centers, generate(IlluminationMode::Backlit));
+        assert_eq!(centers.len(), 100);
+        let neighbors = centers
+            .windows(2)
+            .filter(|pair| {
+                let [x, y] = pair[0];
+                let [u, v] = pair[1];
+                (x - u).pow(2) + (y - v).pow(2) < 70 * 70
+            })
+            .count();
+        assert!(neighbors >= 5);
+    }
+
+    #[test]
+    fn mature_morrow_centers_match_reference_exposures() {
+        let db = crate::ProfileDb::builtin().unwrap();
+        let organism = db.organism("morrow").unwrap();
+        for (id, agar, expected) in [
+            ("frontlit", [106, 115, 103], [209u8, 204, 173]),
+            ("backlit", [213, 215, 208], [154u8, 147, 126]),
+        ] {
+            let illumination = db.illumination(id).unwrap();
+            let mut req = test_request(BackgroundMode::PlateImage);
+            req.illumination_id = id.to_owned();
+            req.time.start_after_seconds = 180 * 3600;
+            req.cfu = CfuSpec::Exact(1);
+            let mut bg = test_plate_background();
+            if let SimulationBackground::PlateBaseline(plate) = &mut bg {
+                plate.image = RgbImage::from_pixel(256, 256, image::Rgb(agar));
+            }
+            let engine = Engine::new(EngineConfig::default());
+            let mut frames = engine
+                .frame_iter(&req, organism, illumination, &bg)
+                .unwrap();
+            let [x, y] = frames.manifest().centers_px[0];
+            let frame = frames.next_raw().unwrap().unwrap();
+            let offset = (y as usize * 256 + x as usize) * 3;
+            let center = &frame.rgb_bytes[offset..offset + 3];
+            for (actual, target) in center.iter().zip(expected) {
+                assert!(actual.abs_diff(target) < 16, "{id} {center:?}");
+            }
+        }
     }
 }

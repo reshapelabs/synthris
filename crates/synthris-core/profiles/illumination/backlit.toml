@@ -10,9 +10,9 @@ type = "attenuation_blend_v2"
 
 [optics_model.backlit]
 min_absorbance = 0.08
-attenuation_edge_base = 0.26
-attenuation_edge_gain = 0.18
-tint_strength = 0.2
+attenuation_edge_base = 0.21
+attenuation_edge_gain = 0.19
+tint_strength = 0.12
 translucency_min = 0.58
 translucency_max = 1.12
 
